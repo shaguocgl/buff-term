@@ -443,8 +443,8 @@ button {
 .section-title {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 6px 20px 8px;
+  gap: 8px;
+  padding: 6px 12px 8px;
   color: var(--muted);
   font-size: 11px;
   font-weight: 600;
@@ -452,7 +452,82 @@ button {
   text-transform: uppercase;
 }
 
+.section-title > span:first-child {
+  flex: none;
+}
+
+.host-search-toggle {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  margin-left: auto;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition:
+    color 0.12s,
+    background 0.12s,
+    border-color 0.12s;
+}
+
+.host-search-toggle:hover {
+  color: var(--text);
+  background: var(--panel-3);
+  border-color: var(--border);
+}
+
+.host-search-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.section-title .host-search {
+  flex: none;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 4px 28px 4px 8px;
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.host-search-close {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--faint);
+  cursor: pointer;
+  transform: translateY(-50%);
+  transition:
+    color 0.12s,
+    background 0.12s;
+}
+
+.host-search-close:hover {
+  color: var(--muted);
+  background: var(--panel-3);
+}
+
 .section-title .count {
+  flex: none;
   background: var(--panel-3);
   border: 1px solid var(--border);
   border-radius: 99px;
@@ -468,20 +543,6 @@ button {
   display: flex;
   flex-direction: column;
   gap: 7px;
-}
-
-/* 搜索框作为 host-list 滚动容器的第一个元素（sticky 吸顶），与卡片共享同一内容盒，
-   因此无论系统滚动条是否占宽，右边缘都必然与卡片对齐 */
-.host-list > .host-search {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  margin: 0;
-  padding: 6px 10px 7px;
-  background: var(--panel-2);
-  border: 1px solid var(--border);
-  border-bottom-color: var(--border-strong);
-  flex: none;
 }
 
 .host-card {
@@ -509,6 +570,79 @@ button {
 .host-card.active {
   border-color: rgba(109, 141, 255, 0.55);
   background: var(--panel-3);
+}
+
+.host-drag-handle {
+  display: grid;
+  place-items: center;
+  width: 12px;
+  height: 28px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--faint);
+  cursor: grab;
+  opacity: 0.45;
+  transition:
+    opacity 0.12s,
+    color 0.12s,
+    background 0.12s;
+}
+
+.host-card:hover .host-drag-handle,
+.rail-host-item:hover .host-drag-handle,
+.host-drag-handle:focus-visible,
+.host-card.dragging .host-drag-handle,
+.rail-host-item.dragging .host-drag-handle {
+  opacity: 1;
+}
+
+.host-drag-handle:hover {
+  color: var(--text);
+  background: rgba(148, 163, 184, 0.1);
+}
+
+.host-drag-handle:active {
+  cursor: grabbing;
+}
+
+.host-card.dragging,
+.rail-host-item.dragging {
+  opacity: 0.45;
+}
+
+.host-drag-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 9999;
+  margin: 0;
+  pointer-events: none;
+  opacity: 0.96;
+  background: var(--panel-3);
+  border-color: var(--border-strong);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.4);
+  will-change: transform;
+}
+
+.host-card.drag-over,
+.rail-host-item.drag-over {
+  border-color: var(--accent);
+  background: var(--panel-3);
+}
+
+.host-card .host-drag-handle {
+  margin-left: -6px;
+  margin-right: -6px;
+}
+
+.rail-host-item .host-drag-handle {
+  width: 10px;
+  height: 24px;
+  margin-left: -4px;
+  margin-right: -4px;
 }
 
 .host-avatar {
@@ -809,6 +943,27 @@ button {
   border: 1px solid var(--border);
   background: var(--panel);
   color: var(--muted);
+}
+
+.welcome-shortcut {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 2px;
+  color: var(--faint);
+  font-size: 11.5px;
+}
+
+.welcome-shortcut kbd {
+  padding: 4px 6px;
+  border: 1px solid var(--border);
+  border-bottom-color: var(--border-strong);
+  border-radius: 5px;
+  background: var(--panel-2);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1;
 }
 
 .power-hint {
@@ -6624,8 +6779,7 @@ button.sftp-chevron:hover {
 /* ---------- 主机搜索（侧栏 / rail 弹层共用） ---------- */
 
 .host-search {
-  /* 左右 12px 与 .host-list 的水平 padding 一致，保证与主机卡片同宽对齐 */
-  margin: 0 12px 8px;
+  margin: 0;
   padding: 6px 10px;
   font-size: 12px;
   color: var(--text);

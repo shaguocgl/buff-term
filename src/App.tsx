@@ -7,12 +7,21 @@ import {
   useMemo,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { fmtError } from './utils/errors';
 import { baseName, shellQuote } from './utils/remote';
+import { IS_MAC } from './utils/platform';
+import {
+  HOST_ORDER_STORAGE_KEY,
+  moveHost,
+  orderHosts,
+  readHostOrder,
+} from './utils/hostOrder';
 import { useI18n } from './i18n';
 import {
   checkForUpdate,
@@ -73,8 +82,10 @@ import {
   PlusIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  DragHandleIcon,
   ListIcon,
   PencilIcon,
+  SearchIcon,
   ServerIcon,
   SparklesIcon,
   RefreshIcon,
@@ -86,6 +97,7 @@ import {
   TrashIcon,
   MoonIcon,
   WrenchIcon,
+  XIcon,
 } from './components/Icons';
 
 /** 终端标签：一台主机对应一个 SSH 会话 */
@@ -193,6 +205,8 @@ function readSavedPanels(): Record<string, PanelKind> {
 function App() {
   const { t, lang, setLang } = useI18n();
   const [hosts, setHosts] = useState<Host[]>([]);
+  const [draggingHostId, setDraggingHostId] = useState<string | null>(null);
+  const [dragOverHostId, setDragOverHostId] = useState<string | null>(null);
   const [aiProviders, setAiProviders] = useState<AiProvider[]>([]);
   const [showAi, setShowAi] = useState(false);
   const [showLogs, setShowLogs] = useState(false);
@@ -207,6 +221,7 @@ function App() {
   // 当前主机的面板开关状态在下面按 activeTab 派生（chatOpen / sftpOpen / …）
   const activeHostIdRef = useRef<string | null>(null);
   const [hostSearch, setHostSearch] = useState('');
+  const [hostSearchOpen, setHostSearchOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [editingHost, setEditingHost] = useState<Host | null>(null);
@@ -293,8 +308,140 @@ function App() {
   );
 
   const refresh = useCallback(async () => {
-    setHosts(await listHosts());
+    const nextHosts = await listHosts();
+    setHosts(orderHosts(nextHosts, readHostOrder()));
   }, []);
+
+  const reorderHosts = useCallback((sourceId: string, targetId: string) => {
+    setHosts((current) => {
+      const next = moveHost(current, sourceId, targetId);
+      if (next === current) return current;
+      try {
+        localStorage.setItem(
+          HOST_ORDER_STORAGE_KEY,
+          JSON.stringify(next.map((host) => host.id)),
+        );
+      } catch {
+        /* ignore storage errors */
+      }
+      return next;
+    });
+    setDraggingHostId(null);
+    setDragOverHostId(null);
+  }, []);
+
+  const finishHostDrag = useCallback(() => {
+    setDraggingHostId(null);
+    setDragOverHostId(null);
+  }, []);
+
+  const handleHostDragPointerDown = (
+    event: ReactPointerEvent<HTMLButtonElement>,
+    hostId: string,
+  ) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const sourceCard = event.currentTarget.closest<HTMLElement>(
+      '.host-card, .rail-host-item',
+    );
+    const sourceRect = sourceCard?.getBoundingClientRect();
+    const offsetX = sourceRect ? startX - sourceRect.left : 0;
+    const offsetY = sourceRect ? startY - sourceRect.top : 0;
+    const previousUserSelect = document.body.style.userSelect;
+    const previousCursor = document.body.style.cursor;
+    let started = false;
+    let dragGhost: HTMLElement | null = null;
+
+    const getTargetId = (clientX: number, clientY: number) => {
+      const target = document
+        .elementFromPoint(clientX, clientY)
+        ?.closest<HTMLElement>('.host-card, .rail-host-item');
+      return target?.dataset.hostId ?? null;
+    };
+
+    const moveGhost = (clientX: number, clientY: number) => {
+      if (!dragGhost) return;
+      dragGhost.style.transform = `translate3d(${clientX - offsetX}px, ${clientY - offsetY}px, 0)`;
+    };
+
+    const cleanup = () => {
+      document.removeEventListener('pointermove', onPointerMove);
+      document.removeEventListener('pointerup', onPointerUp);
+      document.removeEventListener('pointercancel', onPointerCancel);
+      window.removeEventListener('blur', onPointerCancel);
+      dragGhost?.remove();
+      dragGhost = null;
+      document.body.style.userSelect = previousUserSelect;
+      document.body.style.cursor = previousCursor;
+    };
+
+    const onPointerMove = (pointerEvent: PointerEvent) => {
+      if (!started) {
+        if (Math.hypot(pointerEvent.clientX - startX, pointerEvent.clientY - startY) < 5) {
+          return;
+        }
+        started = true;
+        setDraggingHostId(hostId);
+        if (sourceCard && sourceRect) {
+          dragGhost = sourceCard.cloneNode(true) as HTMLElement;
+          dragGhost.classList.add('host-drag-ghost');
+          dragGhost.removeAttribute('data-host-id');
+          dragGhost.setAttribute('aria-hidden', 'true');
+          dragGhost.inert = true;
+          dragGhost.style.width = `${sourceRect.width}px`;
+          dragGhost.style.height = `${sourceRect.height}px`;
+          document.body.appendChild(dragGhost);
+          moveGhost(pointerEvent.clientX, pointerEvent.clientY);
+        }
+      }
+      moveGhost(pointerEvent.clientX, pointerEvent.clientY);
+      const targetId = getTargetId(pointerEvent.clientX, pointerEvent.clientY);
+      setDragOverHostId(targetId === hostId ? null : targetId);
+    };
+
+    const onPointerUp = (pointerEvent: PointerEvent) => {
+      const targetId = getTargetId(pointerEvent.clientX, pointerEvent.clientY);
+      cleanup();
+      if (started && targetId && targetId !== hostId) {
+        reorderHosts(hostId, targetId);
+      } else {
+        finishHostDrag();
+      }
+    };
+
+    const onPointerCancel = () => {
+      cleanup();
+      finishHostDrag();
+    };
+
+    document.body.style.userSelect = 'none';
+    document.body.style.cursor = 'grabbing';
+    document.addEventListener('pointermove', onPointerMove);
+    document.addEventListener('pointerup', onPointerUp);
+    document.addEventListener('pointercancel', onPointerCancel);
+    window.addEventListener('blur', onPointerCancel);
+  };
+
+  const handleHostDragKeyDown = (
+    event: ReactKeyboardEvent<HTMLButtonElement>,
+    hostId: string,
+  ) => {
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    event.preventDefault();
+    event.stopPropagation();
+    const index = hosts.findIndex((host) => host.id === hostId);
+    const target = hosts[index + (event.key === 'ArrowUp' ? -1 : 1)];
+    if (target) reorderHosts(hostId, target.id);
+  };
+
+  const closeHostSearch = () => {
+    setHostSearch('');
+    setHostSearchOpen(false);
+  };
 
   const refreshAi = useCallback(async () => {
     setAiProviders(await listAiProviders());
@@ -1090,9 +1237,21 @@ function App() {
                       return (
                         <div
                           key={host.id}
-                          className={`rail-host-item${active ? ' active' : ''}`}
+                          className={`rail-host-item${active ? ' active' : ''}${draggingHostId === host.id ? ' dragging' : ''}${dragOverHostId === host.id ? ' drag-over' : ''}`}
+                          data-host-id={host.id}
                           onClick={() => handleConnect(host)}
                         >
+                          <button
+                            type="button"
+                            className="host-drag-handle"
+                            title={t('app.dragToReorder')}
+                            aria-label={t('app.dragToReorder')}
+                            onClick={(event) => event.stopPropagation()}
+                            onPointerDown={(event) => handleHostDragPointerDown(event, host.id)}
+                            onKeyDown={(event) => handleHostDragKeyDown(event, host.id)}
+                          >
+                            <DragHandleIcon size={11} />
+                          </button>
                           <div className="host-avatar">
                             {host.name.slice(0, 1).toUpperCase()}
                           </div>
@@ -1282,6 +1441,44 @@ function App() {
 
         <div className="section-title">
           <span>{t('app.hosts')}</span>
+          {hosts.length > 0 &&
+            (hostSearchOpen ? (
+              <div className="host-search-wrap">
+                <input
+                  className="host-search"
+                  placeholder={t('app.searchHostsShort')}
+                  value={hostSearch}
+                  spellCheck={false}
+                  autoFocus
+                  onChange={(e) => setHostSearch(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key !== 'Escape') return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    closeHostSearch();
+                  }}
+                />
+                <button
+                  type="button"
+                  className="host-search-close"
+                  title={t('app.exitSearch')}
+                  aria-label={t('app.exitSearch')}
+                  onClick={closeHostSearch}
+                >
+                  <XIcon size={12} />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="host-search-toggle"
+                title={t('app.searchHostsToggle')}
+                aria-label={t('app.searchHostsToggle')}
+                onClick={() => setHostSearchOpen(true)}
+              >
+                <SearchIcon size={15} />
+              </button>
+            ))}
           <span className="count">
             {hostSearch.trim()
               ? `${filteredHosts.length}/${hosts.length}`
@@ -1290,15 +1487,6 @@ function App() {
         </div>
 
         <div className="host-list">
-          {hosts.length > 0 && (
-            <input
-              className="host-search"
-              placeholder={t('app.searchHosts')}
-              value={hostSearch}
-              spellCheck={false}
-              onChange={(e) => setHostSearch(e.target.value)}
-            />
-          )}
           {hosts.length === 0 && (
             <div className="host-empty">
               <ServerIcon size={28} />
@@ -1324,9 +1512,21 @@ function App() {
             return (
               <div
                 key={host.id}
-                className={`host-card${active ? ' active' : ''}`}
+                className={`host-card${active ? ' active' : ''}${draggingHostId === host.id ? ' dragging' : ''}${dragOverHostId === host.id ? ' drag-over' : ''}`}
+                data-host-id={host.id}
                 onClick={() => handleConnect(host)}
               >
+                <button
+                  type="button"
+                  className="host-drag-handle"
+                  title={t('app.dragToReorder')}
+                  aria-label={t('app.dragToReorder')}
+                  onClick={(event) => event.stopPropagation()}
+                  onPointerDown={(event) => handleHostDragPointerDown(event, host.id)}
+                  onKeyDown={(event) => handleHostDragKeyDown(event, host.id)}
+                >
+                  <DragHandleIcon size={13} />
+                </button>
                 <div className="host-avatar">{host.name.slice(0, 1).toUpperCase()}</div>
                 <div className="host-meta">
                   <div className="host-name-row">
@@ -1731,6 +1931,10 @@ function App() {
               <span>{t('app.welcomeHint1')}</span>
               <span>{t('app.welcomeHint2')}</span>
               <span>{t('app.welcomeHint3')}</span>
+            </div>
+            <div className="welcome-shortcut">
+              <kbd>{IS_MAC ? '⌘K' : 'Ctrl+K'}</kbd>
+              <span>{t('app.welcomeShortcutText')}</span>
             </div>
           </div>
         )}
