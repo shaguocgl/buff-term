@@ -16,6 +16,7 @@
 ![React](https://img.shields.io/badge/React-19-blue.svg)
 ![Agent](https://img.shields.io/badge/Agent-self--built%20orchestration%20%7C%20no%20framework-8b5cf6.svg)
 [![Website](https://img.shields.io/badge/website-buffterm.com-22d3ee.svg)](https://buffterm.com/)
+[![buffTerm MCP server – score on Glama](https://glama.ai/mcp/servers/shaguocgl/buff-term/badges/score.svg)](https://glama.ai/mcp/servers/shaguocgl/buff-term)
 
 buffTerm is an **AI-first SSH tool and MCP server**. It ships a **self-built AI agent orchestration layer** that works with any OpenAI-compatible model (DeepSeek, Qwen, Kimi, …), so you can inspect state, troubleshoot issues, install software and run operations in natural language.
 

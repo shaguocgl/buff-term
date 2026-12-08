@@ -16,6 +16,7 @@
 ![React](https://img.shields.io/badge/React-19-blue.svg)
 ![Agent](https://img.shields.io/badge/Agent-自研编排%20%7C%20无框架依赖-8b5cf6.svg)
 [![Website](https://img.shields.io/badge/官网-buffterm.com-22d3ee.svg)](https://buffterm.com/)
+[![buffTerm MCP server 评分](https://glama.ai/mcp/servers/shaguocgl/buff-term/badges/score.svg)](https://glama.ai/mcp/servers/shaguocgl/buff-term)
 
 buffTerm 是一款**面向 AI 的 SSH 工具与 MCP 服务器**，内置**自研 AI Agent 编排层**，接入任意 OpenAI 兼容协议的大模型（如 DeepSeek、Qwen、Kimi 等），用自然语言就能查询状态、排查问题、安装程序、开展运维工作。
 
