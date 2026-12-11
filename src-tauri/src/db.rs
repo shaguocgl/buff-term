@@ -127,6 +127,11 @@ impl Db {
                  finished_at   INTEGER,
                  duration_ms   INTEGER
              );
+             CREATE TABLE IF NOT EXISTS inspection_prefs (
+                 host_id      TEXT PRIMARY KEY,
+                 requirements TEXT NOT NULL DEFAULT '',
+                 updated_at   INTEGER NOT NULL
+             );
              CREATE TABLE IF NOT EXISTS guard_events (
                  id         TEXT PRIMARY KEY,
                  host_id    TEXT NOT NULL,
@@ -750,6 +755,46 @@ impl Db {
         self.set_setting("ai_max_tool_rounds", &value.to_string())
     }
 
+    /// 手动巡检完成后的通知开关：默认关闭，开启后巡检报告仅通过邮件渠道发送。
+    pub fn get_inspection_notify_enabled(&self) -> rusqlite::Result<bool> {
+        Ok(self
+            .get_setting("inspection_notify_enabled")?
+            .as_deref()
+            == Some("1"))
+    }
+
+    pub fn set_inspection_notify_enabled(&self, enabled: bool) -> rusqlite::Result<()> {
+        self.set_setting("inspection_notify_enabled", if enabled { "1" } else { "0" })
+    }
+
+    /// 主机级巡检自定义要求：随提示词注入，后续每次巡检长期生效。
+    pub fn get_inspection_requirements(&self, host_id: &str) -> rusqlite::Result<String> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT requirements FROM inspection_prefs WHERE host_id=?1",
+            params![host_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map(|v| v.unwrap_or_default())
+    }
+
+    pub fn set_inspection_requirements(
+        &self,
+        host_id: &str,
+        requirements: &str,
+    ) -> rusqlite::Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO inspection_prefs (host_id, requirements, updated_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT(host_id) DO UPDATE SET
+                 requirements = excluded.requirements,
+                 updated_at   = excluded.updated_at",
+            params![host_id, requirements, now()],
+        )?;
+        Ok(())
+    }
+
     pub fn get_mcp_service(&self) -> rusqlite::Result<McpService> {
         let conn = self.conn.lock().unwrap();
         let row = conn
@@ -1297,6 +1342,10 @@ impl Db {
         )?;
         tx.execute(
             "DELETE FROM remediations WHERE host_id=?1",
+            params![host_id],
+        )?;
+        tx.execute(
+            "DELETE FROM inspection_prefs WHERE host_id=?1",
             params![host_id],
         )?;
         tx.commit()

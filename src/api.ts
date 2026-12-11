@@ -216,6 +216,17 @@ export const listInspectionReports = (hostId?: string, limit?: number) =>
   });
 export const deleteInspectionReport = (id: string) =>
   invoke<void>('delete_inspection_report', { id });
+export const getInspectionNotify = () =>
+  invoke<boolean>('get_inspection_notify');
+export const saveInspectionNotify = (enabled: boolean) =>
+  invoke<void>('save_inspection_notify', { enabled });
+export const getInspectionRequirements = (hostId: string) =>
+  invoke<string>('get_inspection_requirements', { hostId });
+export const saveInspectionRequirements = (
+  hostId: string,
+  requirements: string,
+) =>
+  invoke<void>('save_inspection_requirements', { hostId, requirements });
 export const cancelInspection = (id: string) =>
   invoke<void>('cancel_inspection', { id });
 export const onInspectionProgress = (

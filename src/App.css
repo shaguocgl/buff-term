@@ -117,8 +117,8 @@ button {
 /* ============ 侧边栏 ============ */
 
 .sidebar {
-  width: 316px;
-  min-width: 300px;
+  width: 276px;
+  min-width: 260px;
   background:
     radial-gradient(1200px 400px at -10% -20%, rgba(109, 141, 255, 0.07), transparent 60%),
     var(--panel);
@@ -384,11 +384,17 @@ button {
   display: flex;
   gap: 2px;
   flex: none;
+  max-width: 0;
+  overflow: hidden;
   opacity: 0;
-  transition: opacity 0.12s;
+  transition:
+    max-width 0.15s ease,
+    opacity 0.12s;
 }
 
-.rail-host-item:hover .rail-host-actions {
+.rail-host-item:hover .rail-host-actions,
+.rail-host-item:focus-within .rail-host-actions {
+  max-width: 62px;
   opacity: 1;
 }
 
@@ -565,6 +571,24 @@ button {
   border-color: var(--border-strong);
   background: var(--panel-3);
   transform: translateY(-1px);
+}
+
+.host-card-actions {
+  display: flex;
+  gap: 2px;
+  flex: none;
+  max-width: 0;
+  overflow: hidden;
+  opacity: 0;
+  transition:
+    max-width 0.15s ease,
+    opacity 0.12s;
+}
+
+.host-card:hover .host-card-actions,
+.host-card:focus-within .host-card-actions {
+  max-width: 62px;
+  opacity: 1;
 }
 
 .host-card.active {
@@ -1529,6 +1553,15 @@ input::placeholder {
   border-color: rgba(56, 200, 232, 0.2);
 }
 
+.version-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 1 auto;
+  min-width: 0;
+  justify-content: flex-end;
+}
+
 .version-current {
   padding-left: 0;
   color: var(--faint);
@@ -1539,6 +1572,38 @@ input::placeholder {
   text-overflow: ellipsis;
   flex: 0 1 auto;
   min-width: 0;
+}
+
+/* GitHub 标志是纯黑色图形，放在深色底上几乎不可见：
+   用白色圆形底托出，并在黑标志外留一圈白边 */
+.version-github {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 0.15s;
+}
+
+.version-github:hover {
+  color: var(--text);
+}
+
+.version-github-badge {
+  display: inline-grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: #fff;
+  color: #10131a;
 }
 
 /* ============ 操作审计 ============ */
@@ -5855,21 +5920,66 @@ button.sftp-chevron:hover {
   gap: 2px;
 }
 
-.inspection-mail-state {
-  margin-right: 5px;
-  padding: 3px 8px;
+.inspection-notify {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 4px;
+  padding: 3px 8px 3px 6px;
+  border: 0;
   border-radius: 999px;
-  border: 1px solid rgba(52, 211, 153, 0.35);
-  color: var(--success);
-  background: rgba(52, 211, 153, 0.08);
+  background: transparent;
+  color: var(--muted);
   font-size: 11px;
+  font-family: inherit;
+  cursor: pointer;
   white-space: nowrap;
 }
 
-.inspection-mail-state.warn {
+.inspection-notify:hover {
+  background: var(--panel-2);
+}
+
+.inspection-notify:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.inspection-notify.warn {
   color: var(--warn);
-  border-color: rgba(251, 191, 36, 0.35);
-  background: rgba(251, 191, 36, 0.08);
+}
+
+.inspection-notify-warn {
+  color: var(--warn);
+  opacity: 0.9;
+}
+
+.inspection-notify-track {
+  position: relative;
+  width: 26px;
+  height: 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  transition: background 0.2s;
+}
+
+.inspection-notify-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.2s;
+}
+
+.inspection-notify.on .inspection-notify-track {
+  background: var(--accent);
+}
+
+.inspection-notify.on .inspection-notify-thumb {
+  transform: translateX(12px);
 }
 
 .inspection-body {
@@ -5889,6 +5999,46 @@ button.sftp-chevron:hover {
   border-radius: 12px;
   background: var(--panel-2);
   margin-bottom: 14px;
+}
+
+.inspection-start-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.inspection-req-modal {
+  padding: 12px 22px 20px;
+}
+
+.inspection-req-modal textarea {
+  width: 100%;
+  min-height: 150px;
+  resize: vertical;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--panel-3);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.6;
+  outline: none;
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s;
+}
+
+.inspection-req-modal textarea:focus {
+  border-color: rgba(109, 141, 255, 0.65);
+  box-shadow: 0 0 0 3px rgba(109, 141, 255, 0.16);
+}
+
+.inspection-req-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
 }
 
 .inspection-start-icon {
@@ -5921,8 +6071,30 @@ button.sftp-chevron:hover {
   background: var(--panel-2);
 }
 
+.inspection-running-main {
+  flex: 1;
+  min-width: 0;
+}
+
 .inspection-running .spinner {
   margin-top: 2px;
+}
+
+.btn.inspection-stop {
+  flex: none;
+  color: #fff;
+  background: var(--danger-strong);
+  border-color: var(--danger-strong);
+}
+
+.btn.inspection-stop:hover {
+  color: #fff;
+  background: #ef4444;
+  border-color: #ef4444;
+}
+
+.btn.inspection-stop:disabled {
+  opacity: 0.65;
 }
 
 .inspection-phase {
@@ -6128,10 +6300,14 @@ button.sftp-chevron:hover {
   font-size: 12px;
 }
 
+.inspection-history-group + .inspection-history-group {
+  margin-top: 6px;
+}
+
 .inspection-history-item {
   width: 100%;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 9px;
   padding: 9px 10px;
   border: 1px solid var(--border);
@@ -6142,14 +6318,30 @@ button.sftp-chevron:hover {
   cursor: pointer;
 }
 
-.inspection-history-item + .inspection-history-item {
-  margin-top: 6px;
+.inspection-history-item > .risk-dot {
+  margin-top: 5px;
 }
 
 .inspection-history-item:hover,
 .inspection-history-item.active {
   background: var(--panel-3);
   border-color: rgba(109, 141, 255, 0.35);
+}
+
+.inspection-history-group.expanded .inspection-history-item {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.inspection-history-detail {
+  margin-top: -1px;
+}
+
+.inspection-report.inspection-report-inline {
+  margin-bottom: 0;
+  border-top: 0;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
 }
 
 .inspection-history-main {
@@ -6160,12 +6352,29 @@ button.sftp-chevron:hover {
   gap: 3px;
 }
 
+.inspection-history-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
 .inspection-history-host {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.inspection-history-tags {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 12.5px;
-  font-weight: 650;
 }
 
 .inspection-history-summary {
@@ -6180,6 +6389,7 @@ button.sftp-chevron:hover {
   flex: none;
   color: var(--faint);
   font-size: 10.5px;
+  white-space: nowrap;
 }
 
 .inspection-delete {

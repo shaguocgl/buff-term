@@ -476,18 +476,21 @@ fn test_webhook_text() -> String {
 pub(crate) struct NotifyOutcome {
     pub email_sent: bool,
     pub webhook_sent: bool,
-    /// 保留字段：值守事件与手动巡检都直接通知，当前恒为 None。
+    /// 保留字段：当前恒为 None（手动巡检关闭通知时只体现为未发送，不区分原因）。
     pub skip: Option<String>,
 }
 
-/// 向已配置的通道分发巡检/值守结论。手动巡检和值守事件都立即通知，
-/// 值守的防刷屏由事件层（按主机+规则）的冷却负责，不在这里静默。
+/// 向已配置的通道分发巡检/值守结论。值守事件按已配置通道分发；
+/// 手动巡检仅在用户开启通知时发送，且只走邮件渠道（报告归档始终保留）。
 pub(crate) async fn dispatch_inspection(db: &Db, report: &InspectionReport) -> NotifyOutcome {
     let Ok(settings) = db.get_alert_settings() else {
         return NotifyOutcome::default();
     };
 
     let guard_event = report.source == "guard";
+    if !guard_event && !db.get_inspection_notify_enabled().unwrap_or(false) {
+        return NotifyOutcome::default();
+    }
     let subject = format!(
         "{} {} - {}",
         if guard_event {
@@ -503,7 +506,7 @@ pub(crate) async fn dispatch_inspection(db: &Db, report: &InspectionReport) -> N
     if non_empty(settings.smtp_host.as_deref()) && non_empty(settings.smtp_to.as_deref()) {
         outcome.email_sent = send_html_email(&settings, &subject, &report.html).await.is_ok();
     }
-    if non_empty(settings.webhook_url.as_deref()) {
+    if guard_event && non_empty(settings.webhook_url.as_deref()) {
         // 用空行而非单个 \n 分段：钉钉 markdown 会把单换行折叠成空格，飞书卡片各版本
         // 对软换行的处理也不一致，空行是两边都确定会换行的写法（代价只是行距变大）。
         let text = format!(
@@ -521,8 +524,8 @@ pub(crate) async fn dispatch_inspection(db: &Db, report: &InspectionReport) -> N
             // 不用 `>` 引用块：飞书卡片 markdown 子集不保证支持 blockquote，
             // 原文照发会在部分版本里露出一个孤立的 > 字符。
             crate::i18n::t(
-                "完整报告见 buffTerm 巡检与值守面板",
-                "Full report is in the buffTerm inspection & guard panel",
+                "完整报告见 buffTerm 巡检面板",
+                "Full report is in the buffTerm inspection panel",
             ),
         );
         let msg = WebhookMessage {

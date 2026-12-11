@@ -209,6 +209,61 @@ pub fn list_inspection_reports(
 }
 
 #[tauri::command]
+pub fn get_inspection_notify(db: State<'_, Arc<Db>>) -> Result<bool, String> {
+    db.get_inspection_notify_enabled().map_err(|e| {
+        format!(
+            "{}: {e}",
+            crate::i18n::t(
+                "读取巡检通知设置失败",
+                "Failed to read inspection notification settings"
+            )
+        )
+    })
+}
+
+#[tauri::command]
+pub fn save_inspection_notify(db: State<'_, Arc<Db>>, enabled: bool) -> Result<(), String> {
+    db.set_inspection_notify_enabled(enabled).map_err(|e| {
+        format!(
+            "{}: {e}",
+            crate::i18n::t(
+                "保存巡检通知设置失败",
+                "Failed to save inspection notification settings"
+            )
+        )
+    })
+}
+
+#[tauri::command]
+pub fn get_inspection_requirements(
+    db: State<'_, Arc<Db>>,
+    host_id: String,
+) -> Result<String, String> {
+    db.get_inspection_requirements(&host_id).map_err(|e| {
+        format!(
+            "{}: {e}",
+            crate::i18n::t("读取巡检要求失败", "Failed to read inspection requirements")
+        )
+    })
+}
+
+#[tauri::command]
+pub fn save_inspection_requirements(
+    db: State<'_, Arc<Db>>,
+    host_id: String,
+    requirements: String,
+) -> Result<(), String> {
+    let trimmed: String = requirements.trim().chars().take(4000).collect();
+    db.set_inspection_requirements(&host_id, &trimmed)
+        .map_err(|e| {
+            format!(
+                "{}: {e}",
+                crate::i18n::t("保存巡检要求失败", "Failed to save inspection requirements")
+            )
+        })
+}
+
+#[tauri::command]
 pub fn delete_inspection_report(db: State<'_, Arc<Db>>, id: String) -> Result<(), String> {
     db.delete_inspection_report(&id)
         .map_err(|e| {
@@ -378,6 +433,9 @@ async fn run_inspection_inner(
         "analyze",
         crate::i18n::t("AI 正在分析服务器状态", "The AI is analyzing the server state"),
     );
+    let requirements = db
+        .get_inspection_requirements(&host.id)
+        .unwrap_or_default();
     let inspection_ctx = AiInspectionCtx {
         app,
         client: &client,
@@ -389,7 +447,7 @@ async fn run_inspection_inner(
         flag,
         token,
     };
-    let markdown = run_ai_inspection(&inspection_ctx, &baseline_text).await?;
+    let markdown = run_ai_inspection(&inspection_ctx, &baseline_text, &requirements).await?;
     if cancelled(flag) || token.is_cancelled() {
         report.status = "cancelled".to_string();
         report.error = Some(crate::i18n::t("用户取消", "Cancelled by the user").to_string());
@@ -440,9 +498,13 @@ struct AiInspectionCtx<'a> {
     token: &'a CancellationToken,
 }
 
-async fn run_ai_inspection(ctx: &AiInspectionCtx<'_>, baseline: &str) -> Result<String, String> {
+async fn run_ai_inspection(
+    ctx: &AiInspectionCtx<'_>,
+    baseline: &str,
+    requirements: &str,
+) -> Result<String, String> {
     let AiInspectionCtx { app, client, url, api_key, model, host, report_id, flag, token } = *ctx;
-    let system = inspection_system_prompt(host);
+    let system = inspection_system_prompt(host, requirements);
     let mut messages = vec![
         serde_json::json!({"role": "system", "content": system}),
         serde_json::json!({
@@ -461,7 +523,9 @@ async fn run_ai_inspection(ctx: &AiInspectionCtx<'_>, baseline: &str) -> Result<
         }),
     ];
 
-    for _ in 0..7 {
+    // 巡检不限制工具调用轮次：部分场景需要多轮只读排查才能得出结论，
+    // 由用户随时取消兜底，避免提前终止。
+    loop {
         if cancelled(flag) || token.is_cancelled() {
             return Ok(String::new());
         }
@@ -472,46 +536,54 @@ async fn run_ai_inspection(ctx: &AiInspectionCtx<'_>, baseline: &str) -> Result<
             "tools": inspection_tools_schema(),
             "tool_choice": "auto",
         });
-        let resp = client
+        let send = client
             .post(url)
             .bearer_auth(api_key)
             .json(&body)
-            .send()
-            .await
-            .map_err(|e| {
-                let msg = e.to_string();
-                if e.is_timeout() {
-                    format!(
-                        "{}: {msg}",
-                        crate::i18n::t(
-                            "请求 AI 平台超时（180s），模型可能响应过慢或网络不畅",
-                            "Timed out waiting for the AI platform (180s); the model may be slow or the network unstable",
-                        )
+            .send();
+        let resp = tokio::select! {
+            _ = token.cancelled() => return Ok(String::new()),
+            r = send => r,
+        }
+        .map_err(|e| {
+            let msg = e.to_string();
+            if e.is_timeout() {
+                format!(
+                    "{}: {msg}",
+                    crate::i18n::t(
+                        "请求 AI 平台超时（180s），模型可能响应过慢或网络不畅",
+                        "Timed out waiting for the AI platform (180s); the model may be slow or the network unstable",
                     )
-                } else if e.is_connect() {
-                    format!(
-                        "{}: {msg}",
-                        crate::i18n::t(
-                            "无法连接 AI 平台，请检查网络或 Base URL",
-                            "Cannot reach the AI platform; check your network or Base URL",
-                        )
+                )
+            } else if e.is_connect() {
+                format!(
+                    "{}: {msg}",
+                    crate::i18n::t(
+                        "无法连接 AI 平台，请检查网络或 Base URL",
+                        "Cannot reach the AI platform; check your network or Base URL",
                     )
-                } else {
-                    format!(
-                        "{}: {msg}",
-                        crate::i18n::t("请求 AI 平台失败", "Request to the AI platform failed")
-                    )
-                }
-            })?;
+                )
+            } else {
+                format!(
+                    "{}: {msg}",
+                    crate::i18n::t("请求 AI 平台失败", "Request to the AI platform failed")
+                )
+            }
+        })?;
         let status = resp.status();
         if !status.is_success() {
-            let text = resp.text().await.unwrap_or_default();
+            let text = tokio::select! {
+                _ = token.cancelled() => return Ok(String::new()),
+                t = resp.text() => t.unwrap_or_default(),
+            };
             return Err(extract_error(&text, status));
         }
-        let value: serde_json::Value = resp
-            .json()
-            .await
-            .map_err(|e| {
+        let parse = resp.json::<serde_json::Value>();
+        let value = tokio::select! {
+            _ = token.cancelled() => return Ok(String::new()),
+            v = parse => v,
+        }
+        .map_err(|e| {
             format!(
                 "{}: {e}",
                 crate::i18n::t("解析 AI 响应失败", "Failed to parse the AI response")
@@ -614,12 +686,6 @@ async fn run_ai_inspection(ctx: &AiInspectionCtx<'_>, baseline: &str) -> Result<
             messages.push(tool_message(&id, &out));
         }
     }
-
-    Err(crate::i18n::t(
-        "AI 巡检工具调用次数过多，已停止",
-        "Too many AI inspection tool calls; stopped",
-    )
-    .to_string())
 }
 
 fn emit_progress(app: &AppHandle, report_id: &str, phase: &str, message: &str) {
@@ -641,10 +707,11 @@ fn tool_message(id: &str, content: &str) -> serde_json::Value {
     serde_json::json!({"role": "tool", "tool_call_id": id, "content": content})
 }
 
-fn inspection_system_prompt(host: &Host) -> String {
+fn inspection_system_prompt(host: &Host, requirements: &str) -> String {
     // 巡检提示词跟随界面语言：英文界面生成英文报告，避免报告与界面语言不一致
+    let custom = requirements.trim();
     if crate::i18n::is_en() {
-        return format!(
+        let base = format!(
             "You are buffTerm's server inspection expert and produce a professional, actionable \
              inspection report for the currently connected server.\n\
              Current server: {} ({}@{}:{})\n\
@@ -696,8 +763,17 @@ fn inspection_system_prompt(host: &Host) -> String {
             host.address,
             host.port
         );
+        if custom.is_empty() {
+            return base;
+        }
+        return format!(
+            "{base}\n\n## Custom inspection requirements (highest priority)\n\
+             The following long-lived requirements apply to every inspection of this host. \
+             When they conflict with the report structure or default checks above, follow this section; \
+             do not ask the user to reconfirm them:\n\n{custom}"
+        );
     }
-    format!(
+    let base = format!(
         "你是 buffTerm 的服务器巡检专家，负责对当前连接的服务器生成专业、可执行的中文巡检报告。\n\
          当前服务器：{}（{}@{}:{}）\n\
          你只能调用 inspect_exec 工具执行只读检查；不得执行任何写操作。\n\
@@ -735,6 +811,13 @@ fn inspection_system_prompt(host: &Host) -> String {
         host.username,
         host.address,
         host.port
+    );
+    if custom.is_empty() {
+        return base;
+    }
+    format!(
+        "{base}\n\n## 用户自定义巡检要求（最高优先级）\n\
+         以下内容是本主机巡检的长期要求，与上文报告结构或默认检查项冲突时，一律以本节为准，不要要求用户再次确认：\n\n{custom}"
     )
 }
 

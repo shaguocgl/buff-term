@@ -10,7 +10,9 @@ import {
   deleteInspectionReport,
   executeRemediation,
   getAlertSettings,
+  getInspectionNotify,
   getInspectionReport,
+  getInspectionRequirements,
   getRemediation,
   listInspectionReports,
   onInspectionDone,
@@ -20,6 +22,8 @@ import {
   onRemediationError,
   onRemediationProgress,
   retryRemediation,
+  saveInspectionNotify,
+  saveInspectionRequirements,
   startInspection,
   startRemediationPlanning,
 } from '../api';
@@ -34,6 +38,7 @@ import type {
 import type { Host } from '../types';
 import {
   CheckIcon,
+  FileEditIcon,
   InspectIcon,
   PlusIcon,
   RefreshIcon,
@@ -70,7 +75,7 @@ function notifyStatus(report: InspectionReport, t: TFunc): string {
 function InspectionPanel({ host, hidden = false, onClose }: Props) {
   const { t, lang } = useI18n();
   const locale = lang === 'en' ? 'en-US' : 'zh-CN';
-  const [currentId, setCurrentId] = useState<string | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const [status, setStatus] = useState<InspectionStatus | null>(null);
   const [progress, setProgress] =
     useState<InspectionProgressPayload | null>(null);
@@ -78,7 +83,13 @@ function InspectionPanel({ host, hidden = false, onClose }: Props) {
   const [report, setReport] = useState<InspectionReport | null>(null);
   const [history, setHistory] = useState<InspectionReport[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [notifyConfigured, setNotifyConfigured] = useState<boolean | null>(null);
+  const [notifyEnabled, setNotifyEnabled] = useState<boolean | null>(null);
+  const [emailConfigured, setEmailConfigured] = useState<boolean | null>(null);
+  const [requirements, setRequirements] = useState('');
+  const [requirementsOpen, setRequirementsOpen] = useState(false);
+  const [requirementsBusy, setRequirementsBusy] = useState(false);
+  const [requirementsSaved, setRequirementsSaved] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const currentIdRef = useRef<string | null>(null);
   const runningRef = useRef(false);
@@ -97,6 +108,8 @@ function InspectionPanel({ host, hidden = false, onClose }: Props) {
   const [dangerChecked, setDangerChecked] = useState(false);
   const remediationIdRef = useRef<string | null>(null);
   const remediationBoxRef = useRef<HTMLDivElement | null>(null);
+  // 展开/完成的异步加载序号：后发起的操作覆盖先发起的，避免乱序响应回写旧报告
+  const openSeqRef = useRef(0);
 
   const refreshHistory = useCallback(async () => {
     try {
@@ -108,20 +121,32 @@ function InspectionPanel({ host, hidden = false, onClose }: Props) {
 
   const finishReport = useCallback(
     async (id: string) => {
+      const seq = ++openSeqRef.current;
       try {
         const next = await getInspectionReport(id);
         if (next) {
-          setReport(next);
           setStatus(next.status);
-          setError(next.error ?? null);
-          loadRemediation(id).catch(() => {});
-        } else {
+          setError(next.status === 'cancelled' ? null : next.error ?? null);
+          if (seq === openSeqRef.current) {
+            if (next.status === 'success') {
+              setReport(next);
+              setExpandedId(id);
+              loadRemediation(id).catch(() => {});
+            } else {
+              // 取消/失败没有可用报告：收起对应的空报告，但不打扰用户正在查看的其它报告
+              setExpandedId((cur) => (cur === id ? null : cur));
+              setReport((cur) => (cur?.id === id ? null : cur));
+            }
+          }
+        } else if (seq === openSeqRef.current) {
           setStatus('failed');
           setError(t('inspect.notFound'));
         }
       } catch (e) {
-        setStatus('failed');
-        setError(fmtError(e));
+        if (seq === openSeqRef.current) {
+          setStatus('failed');
+          setError(fmtError(e));
+        }
       }
       await refreshHistory();
     },
@@ -151,6 +176,7 @@ function InspectionPanel({ host, hidden = false, onClose }: Props) {
   const begin = useCallback(async () => {
     if (runningRef.current) return;
     runningRef.current = true;
+    openSeqRef.current += 1;
     setStatus('running');
     setReport(null);
     setError(null);
@@ -166,7 +192,7 @@ function InspectionPanel({ host, hidden = false, onClose }: Props) {
     try {
       const id = await startInspection(host.id);
       currentIdRef.current = id;
-      setCurrentId(id);
+      setExpandedId(null);
     } catch (e) {
       setStatus('failed');
       setError(fmtError(e));
@@ -177,16 +203,22 @@ function InspectionPanel({ host, hidden = false, onClose }: Props) {
 
   useEffect(() => {
     refreshHistory().catch(() => {});
+    getInspectionRequirements(host.id)
+      .then(setRequirements)
+      .catch(() => {});
+  }, [refreshHistory, host.id]);
+
+  // 面板从隐藏恢复可见时重读通知配置：通知配置弹窗是全局的，
+  // 面板常驻挂载时不会随配置变化自动刷新
+  useEffect(() => {
+    if (hidden) return;
     getAlertSettings()
-      .then((s) => {
-        // 邮件与群推送任一配置完整即算「通知已配置」，只配 webhook 的用户不该看到告警
-        setNotifyConfigured(
-          (!!s.smtp_host?.trim() && !!s.smtp_to?.trim()) ||
-            !!s.webhook_url?.trim(),
-        );
-      })
-      .catch(() => setNotifyConfigured(false));
-  }, [refreshHistory]);
+      .then((s) => setEmailConfigured(!!s.smtp_host?.trim() && !!s.smtp_to?.trim()))
+      .catch(() => setEmailConfigured(false));
+    getInspectionNotify()
+      .then(setNotifyEnabled)
+      .catch(() => setNotifyEnabled(false));
+  }, [hidden]);
 
   useEffect(() => {
     let cancelled = false;
@@ -294,8 +326,48 @@ function InspectionPanel({ host, hidden = false, onClose }: Props) {
   }, [remediationOpen]);
 
   const handleCancel = async () => {
-    if (!currentIdRef.current) return;
-    await cancelInspection(currentIdRef.current).catch(() => {});
+    if (!currentIdRef.current || cancelling) return;
+    setCancelling(true);
+    await cancelInspection(currentIdRef.current).catch(() => {
+      setCancelling(false);
+    });
+  };
+
+  useEffect(() => {
+    if (status !== 'running') setCancelling(false);
+  }, [status]);
+
+  const toggleNotify = async () => {
+    if (notifyEnabled === null) return;
+    const next = !notifyEnabled;
+    setNotifyEnabled(next);
+    try {
+      await saveInspectionNotify(next);
+    } catch (e) {
+      setNotifyEnabled(!next);
+      setError(fmtError(e));
+    }
+  };
+
+  const openRequirements = () => {
+    setRequirementsSaved(false);
+    setRequirementsOpen(true);
+    getInspectionRequirements(host.id)
+      .then(setRequirements)
+      .catch(() => {});
+  };
+
+  const saveRequirements = async () => {
+    if (requirementsBusy) return;
+    setRequirementsBusy(true);
+    try {
+      await saveInspectionRequirements(host.id, requirements);
+      setRequirementsSaved(true);
+    } catch (e) {
+      setError(fmtError(e));
+    } finally {
+      setRequirementsBusy(false);
+    }
   };
 
   const handleDeleteReport = (id: string) => {
@@ -309,12 +381,19 @@ function InspectionPanel({ host, hidden = false, onClose }: Props) {
     });
     if (currentIdRef.current === id) {
       currentIdRef.current = null;
-      setCurrentId(null);
-      setReport(null);
       setStatus(null);
       setError(null);
       setProgress(null);
       setSteps([]);
+    }
+    if (expandedId === id) {
+      setExpandedId(null);
+      setReport(null);
+      setRemediation(null);
+      setRemediationOpen(false);
+      setRemediationError(null);
+      setRemediationProgress(null);
+      remediationIdRef.current = null;
     }
     await refreshHistory().catch(() => {});
   };
@@ -443,106 +522,25 @@ function InspectionPanel({ host, hidden = false, onClose }: Props) {
   };
 
   const openReport = async (id: string) => {
+    if (expandedId === id) {
+      openSeqRef.current += 1;
+      setExpandedId(null);
+      setReport(null);
+      return;
+    }
+    const seq = ++openSeqRef.current;
     const next = await getInspectionReport(id).catch(() => null);
+    if (seq !== openSeqRef.current) return;
     if (next) {
+      setExpandedId(id);
       setReport(next);
-      setStatus(next.status);
-      setError(next.error ?? null);
-      currentIdRef.current = id;
-      setCurrentId(id);
       setRemediationProgress(null);
       loadRemediation(id).catch(() => {});
     }
   };
 
-  return (
-    <aside
-      className="inspection-panel"
-      style={{
-        width: 'var(--right-panel-width, 620px)',
-        display: hidden ? 'none' : undefined,
-      }}
-    >
-      <div className="inspection-header">
-        <div className="inspection-title">
-          <InspectIcon size={16} />
-          <span>{t('inspect.title', { name: host.name })}</span>
-        </div>
-        <div className="inspection-actions">
-          {status === 'running' && (
-            <button
-              className="icon-btn"
-              title={t('inspect.cancelTitle')}
-              onClick={handleCancel}
-            >
-              <StopIcon size={14} />
-            </button>
-          )}
-          <div
-            className={`inspection-mail-state${notifyConfigured === false ? ' warn' : ''}`}
-            title={
-              notifyConfigured === false
-                ? t('inspect.notifyMissingTitle')
-                : notifyConfigured === true
-                  ? t('inspect.notifyConfiguredTitle')
-                  : t('inspect.notifyCheckingTitle')
-            }
-          >
-            {notifyConfigured === false
-              ? t('inspect.notifyMissing')
-              : notifyConfigured === true
-                ? t('inspect.notifyConfigured')
-                : t('inspect.notifyChecking')}
-          </div>
-          <button className="icon-btn" title={t('common.close')} onClick={onClose}>
-            <XIcon size={14} />
-          </button>
-        </div>
-      </div>
-
-      <div className="inspection-body">
-        {status === null && (
-          <div className="inspection-start">
-            <div className="inspection-start-icon">
-              <InspectIcon size={28} />
-            </div>
-            <div className="inspection-start-text">
-              {t('inspect.startTextA')}
-              <strong>{host.name}</strong>
-              {t('inspect.startTextB')}
-            </div>
-            <button className="btn primary" onClick={begin}>
-              <InspectIcon size={15} /> {t('inspect.start')}
-            </button>
-          </div>
-        )}
-
-        {status === 'running' && (
-          <div className="inspection-running">
-            <div className="spinner" />
-            <div>
-              <div className="inspection-phase">
-                {progress?.message ?? t('inspect.preparing')}
-              </div>
-              {steps.length > 0 && (
-                <div className="inspection-steps">
-                  {steps.slice(-5).map((step, idx) => (
-                    <div key={`${idx}-${step}`} className="inspection-step">
-                      {step}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {error && status !== 'running' && (
-          <div className="inspection-error">{error}</div>
-        )}
-
-        {report && (
-          <div className="inspection-report">
+  const reportDetail = report ? (
+    <div className="inspection-report inspection-report-inline">
             <div className="inspection-meta">
               <div className="inspection-meta-info">
                 <span className={`risk-badge risk-${report.risk_level}`}>
@@ -799,6 +797,112 @@ function InspectionPanel({ host, hidden = false, onClose }: Props) {
               </div>
             )}
           </div>
+  ) : null;
+
+  return (
+    <aside
+      className="inspection-panel"
+      style={{
+        width: 'var(--right-panel-width, 620px)',
+        display: hidden ? 'none' : undefined,
+      }}
+    >
+      <div className="inspection-header">
+        <div className="inspection-title">
+          <InspectIcon size={16} />
+          <span>{t('inspect.title', { name: host.name })}</span>
+        </div>
+        <div className="inspection-actions">
+          <button
+            type="button"
+            className={`inspection-notify${notifyEnabled ? ' on' : ''}${notifyEnabled && emailConfigured === false ? ' warn' : ''}`}
+            role="switch"
+            aria-checked={notifyEnabled === true}
+            disabled={notifyEnabled === null}
+            title={
+              notifyEnabled && emailConfigured === false
+                ? t('inspect.notifyEmailMissingTitle')
+                : notifyEnabled
+                  ? t('inspect.notifyOnTitle')
+                  : t('inspect.notifyOffTitle')
+            }
+            onClick={toggleNotify}
+          >
+            <span className="inspection-notify-track" aria-hidden="true">
+              <span className="inspection-notify-thumb" />
+            </span>
+            <span>{t('inspect.notifyToggle')}</span>
+            {notifyEnabled && emailConfigured === false && (
+              <span className="inspection-notify-warn">
+                {t('inspect.notifyEmailMissing')}
+              </span>
+            )}
+          </button>
+          <button className="icon-btn" title={t('common.close')} onClick={onClose}>
+            <XIcon size={14} />
+          </button>
+        </div>
+      </div>
+
+      <div className="inspection-body">
+        {status !== 'running' && (
+          <div className="inspection-start">
+            <div className="inspection-start-icon">
+              <InspectIcon size={28} />
+            </div>
+            <div className="inspection-start-text">
+              {t('inspect.startTextA')}
+              <strong>{host.name}</strong>
+              {t('inspect.startTextB')}
+            </div>
+            <div className="inspection-start-actions">
+              <button className="btn primary" onClick={begin}>
+                <InspectIcon size={15} /> {t('inspect.start')}
+              </button>
+              <button
+                className="btn secondary"
+                onClick={openRequirements}
+                title={t('inspect.reqOpenTitle')}
+              >
+                <FileEditIcon size={14} />{' '}
+                {requirements.trim()
+                  ? t('inspect.reqOpenSet')
+                  : t('inspect.reqOpen')}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {status === 'running' && (
+          <div className="inspection-running">
+            <div className="spinner" />
+            <div className="inspection-running-main">
+              <div className="inspection-phase">
+                {progress?.message ?? t('inspect.preparing')}
+              </div>
+              {steps.length > 0 && (
+                <div className="inspection-steps">
+                  {steps.slice(-5).map((step, idx) => (
+                    <div key={`${idx}-${step}`} className="inspection-step">
+                      {step}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+            <button
+              className="btn danger small inspection-stop"
+              onClick={handleCancel}
+              disabled={cancelling}
+            >
+              <StopIcon size={13} />{' '}
+              {cancelling ? t('inspect.cancelling') : t('inspect.stop')}
+            </button>
+          </div>
+        )}
+
+        {error && status !== 'running' && (
+          <div className="inspection-error">{error}</div>
         )}
 
         <div className="inspection-history">
@@ -806,41 +910,104 @@ function InspectionPanel({ host, hidden = false, onClose }: Props) {
           {history.length === 0 && (
             <div className="inspection-empty">{t('inspect.historyEmpty')}</div>
           )}
-          {history.map((item) => (
-            <button
-              key={item.id}
-              className={`inspection-history-item${currentId === item.id ? ' active' : ''}`}
-              onClick={() => openReport(item.id)}
-            >
-              <span className={`risk-dot risk-${item.risk_level}`} />
-              <span className="inspection-history-main">
-                <span className="inspection-history-host">
-                  {item.host_label}
-                  <span className={`inspection-source source-${item.source}`}>
-                    {item.source === 'watch'
-                      ? t('inspect.sourceGuard')
-                      : t('inspect.sourceManual')}
-                  </span>
-                </span>
-                <span className="inspection-history-summary">{item.summary}</span>
-              </span>
-              <span className="inspection-history-time">
-                {new Date(item.created_at * 1000).toLocaleString(locale)}
-              </span>
-              <button
-                className="icon-btn danger inspection-delete"
-                title={t('inspect.deleteReportTitle')}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleDeleteReport(item.id);
-                }}
+          {history.map((item) => {
+            const expanded = expandedId === item.id;
+            return (
+              <div
+                key={item.id}
+                className={`inspection-history-group${expanded ? ' expanded' : ''}`}
               >
-                <TrashIcon size={14} />
-              </button>
-            </button>
-          ))}
+                <div
+                  className={`inspection-history-item${expanded ? ' active' : ''}`}
+                  role="button"
+                  tabIndex={0}
+                  aria-expanded={expanded}
+                  onClick={() => openReport(item.id)}
+                  onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      openReport(item.id);
+                    }
+                  }}
+                >
+                  <span className={`risk-dot risk-${item.risk_level}`} />
+                  <span className="inspection-history-main">
+                    <span className="inspection-history-head">
+                      <span className="inspection-history-host">
+                        {item.host_label}
+                      </span>
+                      <span className="inspection-history-tags">
+                        <span className={`inspection-source source-${item.source}`}>
+                          {item.source === 'watch'
+                            ? t('inspect.sourceGuard')
+                            : t('inspect.sourceManual')}
+                        </span>
+                        <span className="inspection-history-time">
+                          {new Date(item.created_at * 1000).toLocaleString(locale)}
+                        </span>
+                        <button
+                          className="icon-btn danger inspection-delete"
+                          title={t('inspect.deleteReportTitle')}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDeleteReport(item.id);
+                          }}
+                        >
+                          <TrashIcon size={14} />
+                        </button>
+                      </span>
+                    </span>
+                    <span className="inspection-history-summary">{item.summary}</span>
+                  </span>
+                </div>
+                {expanded && report?.id === item.id && (
+                  <div className="inspection-history-detail">{reportDetail}</div>
+                )}
+              </div>
+            );
+          })}
         </div>
       </div>
+      {requirementsOpen && (
+        <Modal
+          title={t('inspect.reqTitle')}
+          subtitle={t('inspect.reqSubtitle')}
+          onClose={() => setRequirementsOpen(false)}
+        >
+          <div className="inspection-req-modal">
+            <textarea
+              value={requirements}
+              onChange={(e) => {
+                setRequirements(e.target.value);
+                setRequirementsSaved(false);
+              }}
+              placeholder={t('inspect.reqPlaceholder')}
+              maxLength={2000}
+              rows={7}
+              spellCheck={false}
+            />
+            <div className="inspection-req-actions">
+              <button
+                className="btn ghost small"
+                onClick={() => setRequirementsOpen(false)}
+              >
+                {t('common.close')}
+              </button>
+              <button
+                className="btn primary small"
+                onClick={saveRequirements}
+                disabled={requirementsBusy}
+              >
+                {requirementsSaved
+                  ? t('inspect.reqSaved')
+                  : t('inspect.reqSave')}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
       {confirmingDanger && (
         <Modal
           title={t('inspect.dangerTitle')}

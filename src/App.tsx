@@ -83,6 +83,7 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   DragHandleIcon,
+  GithubIcon,
   ListIcon,
   PencilIcon,
   SearchIcon,
@@ -1144,6 +1145,11 @@ function App() {
       showToast('error', t('app.cannotOpenRepo'));
     });
   };
+  const handleOpenRepo = () => {
+    openUrl(REPO_URL).catch(() => {
+      showToast('error', t('app.cannotOpenRepo'));
+    });
+  };
   const handleStarLater = () => {
     setStarPromptLaunches(null);
     void starPromptSnooze();
@@ -1551,7 +1557,7 @@ function App() {
                 {loadingHostId === host.id ? (
                   <div className="spinner" />
                 ) : (
-                  <>
+                  <div className="host-card-actions">
                     <button
                       className="icon-btn"
                       title={t('app.editHost')}
@@ -1573,7 +1579,7 @@ function App() {
                     >
                       <TrashIcon size={15} />
                     </button>
-                  </>
+                  </div>
                 )}
               </div>
             );
@@ -1650,9 +1656,21 @@ function App() {
                         : t('app.checkUpdate')}
                   </span>
                 </button>
-                <span className="version-current">
-                  {t('app.currentVersion', { version: appVersion ?? '—' })}
-                </span>
+                <div className="version-meta">
+                  <span className="version-current">
+                    {t('app.currentVersion', { version: appVersion ?? '—' })}
+                  </span>
+                  <button
+                    className="version-github"
+                    onClick={handleOpenRepo}
+                    title={t('app.openGithubRepo')}
+                  >
+                    <span className="version-github-badge">
+                      <GithubIcon size={11} />
+                    </span>
+                    github
+                  </button>
+                </div>
               </div>
             </div>
           )}
