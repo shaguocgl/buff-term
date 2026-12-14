@@ -550,6 +550,20 @@ export interface SftpUploadDirPlan {
   target_is_file: boolean;
 }
 
+/** 目录下载预检结果：数量统计、敏感目标与跳过项 */
+export interface SftpDownloadDirPlan {
+  /** 待下载的常规文件数 */
+  files: number;
+  /** 待创建的本地目录数（不含下载根目录） */
+  dirs: number;
+  /** 待下载文件总字节数（进度条总量） */
+  total_bytes: number;
+  /** 被跳过的符号链接/无法在本地保存的条目数量 */
+  skipped: number;
+  /** 目录内任一目标命中敏感规则，需要用户确认 */
+  sensitive: boolean;
+}
+
 /** 远端文本文件内容：中间区内置编辑器打开时返回 */
 export interface SftpFileContent {
   /** 文件文本内容（UTF-8） */

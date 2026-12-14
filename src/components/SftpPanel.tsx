@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import {
   onSftpProgress,
@@ -8,8 +9,11 @@ import {
   sftpCheckSensitive,
   sftpDelete,
   sftpDownload,
+  sftpDownloadDir,
+  sftpDownloadDirPlan,
   sftpExists,
   sftpList,
+  sftpLocalTargetState,
   sftpMkdir,
   sftpRename,
   sftpUpload,
@@ -18,17 +22,21 @@ import {
 } from '../api';
 import type { SftpProgressPayload } from '../api';
 import { useT, type TFunc } from '../i18n';
-import type { Host, SftpEntry, SftpUploadDirPlan } from '../types';
+import type { Host, SftpDownloadDirPlan, SftpEntry, SftpUploadDirPlan } from '../types';
 import { fmtError } from '../utils/errors';
 import { baseName, formatBytes, formatMtime, joinPath, parentPath } from '../utils/remote';
 import ConfirmModal from './ConfirmModal';
 import PromptModal from './PromptModal';
+import SftpDownloadPicker from './SftpDownloadPicker';
 import {
   ChevronDownIcon,
   ChevronRightIcon,
+  ClockIcon,
   DownloadIcon,
   FileEditIcon,
   FileIcon,
+  FilePlusIcon,
+  FolderDownloadIcon,
   FolderIcon,
   FolderPlusIcon,
   FolderUploadIcon,
@@ -52,10 +60,13 @@ interface Props {
   terminalSessionId: number | null;
   /** 读取该终端当前控制台行（含提示符）：打开面板时校正失败 cd 造成的 cwd 偏差 */
   readConsoleLine?: (() => string | null) | null;
-  /** 悬浮按钮「在内置编辑器中打开」：在中间区打开该文件 */
-  onOpenFile: (path: string) => void;
+  /** 悬浮按钮「在内置编辑器中打开」：在中间区打开该文件；
+   *  createNew 为 true 时以空内容新建（首次保存在远端创建该文件） */
+  onOpenFile: (path: string, createNew?: boolean) => void;
   /** 悬浮按钮「在此路径打开终端」：新建终端标签并自动 cd 到该目录 */
   onOpenTerminalHere: (path: string) => void;
+  /** 编辑器保存成功的文件（seq 触发）：刷新其所在目录，让新建/修改立即出现在树中 */
+  savedFile?: { path: string; seq: number } | null;
   /** 全局 Toast：敏感路径/传输失败等关键错误需要在右下角明显提示 */
   onNotify: (kind: 'success' | 'error' | 'info', message: string) => void;
   onClose: () => void;
@@ -92,6 +103,12 @@ const PREFETCH_CONCURRENCY = 3;
 
 /** 覆盖确认弹窗里最多列出的冲突文件名 */
 const CONFLICT_PREVIEW = 8;
+
+/** 修改时间列显隐偏好（面板较窄时可隐藏，给目录树让出空间） */
+const MTIME_STORAGE_KEY = 'buffterm-sftp-mtime';
+
+/** 气泡提示：悬停多久后显示（避免快速划过时闪烁） */
+const TIP_DELAY_MS = 350;
 
 /** 限流并发映射：最多同时执行 limit 个任务，按原顺序返回结果 */
 async function mapLimit<T, R>(
@@ -160,6 +177,48 @@ function folderUploadBody(
   return lines.join('\n');
 }
 
+/** 目录下载确认文案：统计摘要 + 保存位置提示 + 敏感/跳过提示 */
+function downloadFolderBody(
+  plan: SftpDownloadDirPlan,
+  name: string,
+  t: TFunc,
+): string {
+  const lines = [
+    t('sftp.downloadFolderSummary', {
+      name,
+      files: plan.files,
+      dirs: plan.dirs,
+      size: formatBytes(plan.total_bytes),
+    }),
+    t('sftp.downloadFolderDestHint'),
+  ];
+  if (plan.sensitive) lines.push(t('sftp.downloadFolderSensitive'));
+  if (plan.skipped > 0) {
+    lines.push(t('sftp.downloadFolderSkipped', { n: plan.skipped }));
+  }
+  return lines.join('\n');
+}
+
+/** 本地目录 + 远端文件名 → 本地目标路径（Windows 也接受 '/' 分隔） */
+function joinLocalPath(dir: string, name: string): string {
+  return `${dir.replace(/[\\/]+$/, '')}/${name}`;
+}
+
+/** 批量下载的本地覆盖确认文案：列出已存在的同名文件 */
+function downloadOverwriteBody(conflicts: string[], t: TFunc): string {
+  const names = conflicts
+    .slice(0, CONFLICT_PREVIEW)
+    .map((p) => `· ${baseName(p)}`);
+  const more = conflicts.length - names.length;
+  const lines = [
+    t('sftp.downloadOverwriteHead', { n: conflicts.length }),
+    ...names,
+  ];
+  if (more > 0) lines.push(t('sftp.downloadOverwriteMore', { n: more }));
+  lines.push('', t('sftp.downloadOverwriteNote'));
+  return lines.join('\n');
+}
+
 /** 路径 → 祖先目录链（含自身）：/a/b/c → ["/", "/a", "/a/b", "/a/b/c"] */
 function ancestorsOf(path: string): string[] {
   const out = ['/'];
@@ -179,6 +238,7 @@ function SftpPanel({
   readConsoleLine,
   onOpenFile,
   onOpenTerminalHere,
+  savedFile = null,
   onNotify,
   onClose,
 }: Props) {
@@ -197,8 +257,46 @@ function SftpPanel({
   const [promptState, setPromptState] = useState<
     | { kind: 'mkdir'; dir: string }
     | { kind: 'rename'; dir: string; entry: SftpEntry }
+    | { kind: 'newfile'; dir: string }
     | null
   >(null);
+  // 修改时间列显隐：默认显示，关闭后目录树可占用整行宽度
+  const [showMtime, setShowMtime] = useState(() => {
+    try {
+      return localStorage.getItem(MTIME_STORAGE_KEY) !== '0';
+    } catch {
+      return true;
+    }
+  });
+  // 顶部「下载文件 / 下载文件夹」的远端选择弹窗
+  const [pickMode, setPickMode] = useState<'file' | 'dir' | null>(null);
+  // 文件夹下载的预检结果确认（含敏感路径 / 跳过项）
+  const [downloadFolder, setDownloadFolder] = useState<{
+    remote: string;
+    plan: SftpDownloadDirPlan;
+  } | null>(null);
+  // 本地已存在同名目录时的合并覆盖确认
+  const [downloadMerge, setDownloadMerge] = useState<{
+    remote: string;
+    dest: string;
+    plan: SftpDownloadDirPlan;
+  } | null>(null);
+  // 批量下载文件时本地已存在同名文件的覆盖确认
+  const [downloadOverwrite, setDownloadOverwrite] = useState<{
+    dest: string;
+    paths: string[];
+    conflicts: string[];
+  } | null>(null);
+  // 图标气泡提示：位置为视口坐标（fixed），通过 portal 渲染避免被滚动容器裁剪
+  const [tip, setTip] = useState<{
+    label: string;
+    x: number;
+    y: number;
+    below: boolean;
+    alignRight: boolean;
+  } | null>(null);
+  const tipElRef = useRef<HTMLElement | null>(null);
+  const tipTimerRef = useRef<number | null>(null);
   // 传输任务独立于 busy：传输期间不锁定浏览/刷新
   const [transfers, setTransfers] = useState<Record<string, Transfer>>({});
   // 批量上传的覆盖确认：conflicts 为远端已存在的目标，rest 为可直接上传的目标
@@ -334,6 +432,16 @@ function SftpPanel({
   useEffect(() => {
     nodesRef.current = nodes;
   }, [nodes]);
+
+  // 编辑器保存成功：该文件所在目录若已加载过（含折叠缓存），静默重拉一次，
+  // 让新建文件与修改后的时间立即反映在树中；未加载过的目录展开时会取最新数据
+  const savedSeqRef = useRef(0);
+  useEffect(() => {
+    if (!savedFile || savedFile.seq === savedSeqRef.current) return;
+    savedSeqRef.current = savedFile.seq;
+    const dir = parentPath(savedFile.path);
+    if (nodesRef.current[dir]) void loadDir(dir);
+  }, [savedFile, loadDir]);
 
   /** 未加载过才请求：展开/定位路径上的祖先目录复用缓存（属用户触发，带预取） */
   const ensureLoaded = useCallback(
@@ -487,6 +595,220 @@ function SftpPanel({
     for (const p of expanded) void loadDir(p, true);
     if (!expanded.has('/')) void loadDir('/', true);
   }, [expanded, loadDir]);
+
+  const toggleMtime = () => {
+    setShowMtime((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(MTIME_STORAGE_KEY, next ? '1' : '0');
+      } catch {
+        /* 忽略存储错误 */
+      }
+      return next;
+    });
+  };
+
+  /** 隐藏气泡提示并清理待显示定时器 */
+  const clearTip = useCallback(() => {
+    if (tipTimerRef.current !== null) {
+      window.clearTimeout(tipTimerRef.current);
+      tipTimerRef.current = null;
+    }
+    tipElRef.current = null;
+    setTip(null);
+  }, []);
+
+  /** 为带 data-tip 的元素显示气泡：默认在按钮上方、右对齐；
+   *  顶部区域（上方空间不足）改到下方 */
+  const showTipFor = useCallback((el: HTMLElement, delay: number) => {
+    if (tipElRef.current === el) return;
+    if (tipTimerRef.current !== null) {
+      window.clearTimeout(tipTimerRef.current);
+      tipTimerRef.current = null;
+    }
+    tipElRef.current = el;
+    const label = el.dataset.tip ?? '';
+    if (!label) return;
+    const openTip = () => {
+      // 定时器期间元素可能已卸载（目录刷新/行消失）：此时不再弹气泡
+      if (!el.isConnected) return;
+      const rect = el.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const below = rect.top < 40;
+      const alignRight = rect.left > vw / 2;
+      setTip({
+        label,
+        x: alignRight ? Math.min(rect.right, vw - 8) : Math.max(rect.left, 8),
+        y: below ? rect.bottom + 6 : rect.top - 6,
+        below,
+        alignRight,
+      });
+    };
+    if (delay > 0) tipTimerRef.current = window.setTimeout(openTip, delay);
+    else openTip();
+  }, []);
+
+  const onTipOver = (e: React.PointerEvent) => {
+    const el = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-tip]');
+    if (el) showTipFor(el, TIP_DELAY_MS);
+  };
+  const onTipOut = (e: React.PointerEvent) => {
+    const el = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-tip]');
+    if (!el) return;
+    if (e.relatedTarget instanceof Node && el.contains(e.relatedTarget)) return;
+    if (el === tipElRef.current) clearTip();
+  };
+  const onTipFocus = (e: React.FocusEvent) => {
+    const el = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-tip]');
+    if (el) showTipFor(el, 0);
+  };
+  const onTipBlur = (e: React.FocusEvent) => {
+    const el = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-tip]');
+    if (el && el === tipElRef.current) clearTip();
+  };
+
+  /** 顶部「下载文件」：选择本地目标目录后逐个下载（失败汇总提示）。
+   *  同名文件去重（不同目录的同名文件会落到同一本地路径），
+   *  本地已存在同名文件时先整体确认覆盖 */
+  const downloadFiles = async (paths: string[]) => {
+    if (paths.length === 0) return;
+    const dest = await open({ directory: true });
+    if (typeof dest !== 'string' || !dest) return;
+    const seen = new Set<string>();
+    const unique = paths.filter((p) => {
+      const name = baseName(p);
+      if (seen.has(name)) return false;
+      seen.add(name);
+      return true;
+    });
+    const duplicates = paths.length - unique.length;
+    if (duplicates > 0) {
+      onNotify('info', t('sftp.downloadDuplicateSkipped', { n: duplicates }));
+    }
+    const checked = await mapLimit(unique, UPLOAD_CONCURRENCY, async (remote) => {
+      try {
+        const state = await sftpLocalTargetState(dest, baseName(remote));
+        return { remote, exists: state !== 'none' };
+      } catch {
+        // 预检失败按不存在处理：后端写入时仍会受到路径校验保护
+        return { remote, exists: false };
+      }
+    });
+    const conflicts = checked.filter((c) => c.exists).map((c) => c.remote);
+    if (conflicts.length > 0) {
+      setDownloadOverwrite({ dest, paths: unique, conflicts });
+      return;
+    }
+    void runDownloadFiles(dest, unique);
+  };
+
+  const runDownloadFiles = async (dest: string, paths: string[]) => {
+    const failures: string[] = [];
+    await mapLimit(paths, UPLOAD_CONCURRENCY, async (remote) => {
+      const err = await startTransfer(
+        'download',
+        joinLocalPath(dest, baseName(remote)),
+        remote,
+      );
+      if (err) {
+        failures.push(`${baseName(remote)}${t('sftp.uploadFailedItemSep')}${err}`);
+      }
+    });
+    if (failures.length > 0) {
+      onNotify(
+        'error',
+        t('sftp.downloadFailed', {
+          n: failures.length,
+          list: failures.join(t('sftp.uploadFailedListSep')),
+        }),
+      );
+    }
+  };
+
+  /** 文件夹下载：先远端预检（数量/大小/敏感/跳过），确认后再选本地保存位置 */
+  const scanDownloadFolder = async (remote: string) => {
+    setBusy(true);
+    onNotify('info', t('sftp.folderScanning'));
+    try {
+      const plan = await sftpDownloadDirPlan(host.id, remote);
+      setDownloadFolder({ remote, plan });
+    } catch (e) {
+      onNotify('error', fmtError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const startFolderDownload = async (
+    remote: string,
+    plan: SftpDownloadDirPlan,
+  ) => {
+    const dest = await open({ directory: true });
+    if (typeof dest !== 'string' || !dest) return;
+    const name = baseName(remote);
+    // 本地同名目标预检：文件无法合并；目录需要一次合并覆盖确认
+    try {
+      const state = await sftpLocalTargetState(dest, name);
+      if (state === 'file') {
+        onNotify(
+          'error',
+          t('sftp.downloadFolderLocalFileConflict', { name }),
+        );
+        return;
+      }
+      if (state === 'dir') {
+        setDownloadMerge({ remote, dest, plan });
+        return;
+      }
+    } catch {
+      // 预检失败不阻断：后端会再次校验并拒绝未确认的合并
+    }
+    void runFolderDownload(remote, dest, plan, false);
+  };
+
+  const runFolderDownload = async (
+    remote: string,
+    dest: string,
+    plan: SftpDownloadDirPlan,
+    mergeConfirmed: boolean,
+  ) => {
+    const id = `t-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    setTransfers((prev) => ({
+      ...prev,
+      [id]: {
+        id,
+        name: baseName(remote),
+        kind: 'download',
+        transferred: 0,
+        total: plan.total_bytes,
+      },
+    }));
+    try {
+      const res = await sftpDownloadDir(
+        host.id,
+        remote,
+        dest,
+        id,
+        plan.sensitive,
+        mergeConfirmed,
+      );
+      if (!res.ok) {
+        onNotify('error', res.text || t('sftp.transferFailed'));
+      } else {
+        onNotify('success', res.text || t('sftp.transferFailed'));
+      }
+    } catch (e) {
+      const message = fmtError(e);
+      // 用户主动取消不算错误（后端按当前语言返回“已取消 / cancelled”）
+      if (!/取消|cancel/i.test(message)) onNotify('error', message);
+    } finally {
+      setTransfers((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+    }
+  };
 
   const run = async (
     dir: string,
@@ -764,6 +1086,23 @@ function SftpPanel({
         () => sftpMkdir(host.id, joinPath(p.dir, value)),
         () => loadDir(p.dir, true),
       );
+    } else if (p.kind === 'newfile') {
+      // 新建文件：先在远端确认同名目标不存在，再以空内容在编辑器中打开，
+      // 首次保存时才真正创建文件（取消编辑不会留下空文件）
+      if (/[\\/]/.test(value) || value === '.' || value === '..') {
+        onNotify('error', t('sftp.invalidFileName'));
+        return;
+      }
+      const full = joinPath(p.dir, value);
+      void sftpExists(host.id, full)
+        .then((exists) => {
+          if (exists) {
+            onNotify('error', t('sftp.fileExists', { name: value }));
+            return;
+          }
+          onOpenFile(full, true);
+        })
+        .catch((e) => onNotify('error', fmtError(e)));
     } else if (p.kind === 'rename' && value !== p.entry.name) {
       const from = joinPath(p.dir, p.entry.name);
       const to = joinPath(p.dir, value);
@@ -828,7 +1167,8 @@ function SftpPanel({
           {entry.is_dir ? (
             <button
               className="sftp-chevron"
-              title={isExpanded ? t('sftp.collapse') : t('sftp.expand')}
+              data-tip={isExpanded ? t('sftp.collapse') : t('sftp.expand')}
+              aria-label={isExpanded ? t('sftp.collapse') : t('sftp.expand')}
               onClick={(e) => {
                 e.stopPropagation();
                 toggleDir(full);
@@ -861,7 +1201,8 @@ function SftpPanel({
             {entry.is_dir && (
               <button
                 className="icon-btn"
-                title={t('sftp.openTerminalHere')}
+                data-tip={t('sftp.openTerminalHere')}
+                aria-label={t('sftp.openTerminalHere')}
                 onClick={(e) => {
                   e.stopPropagation();
                   onOpenTerminalHere(full);
@@ -873,7 +1214,8 @@ function SftpPanel({
             {!entry.is_dir && (
               <button
                 className="icon-btn"
-                title={t('sftp.openInEditor')}
+                data-tip={t('sftp.openInEditor')}
+                aria-label={t('sftp.openInEditor')}
                 disabled={busy}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -886,7 +1228,8 @@ function SftpPanel({
             {!entry.is_dir && (
               <button
                 className="icon-btn"
-                title={t('sftp.download')}
+                data-tip={t('sftp.download')}
+                aria-label={t('sftp.download')}
                 disabled={busy}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -898,7 +1241,8 @@ function SftpPanel({
             )}
             <button
               className="icon-btn"
-              title={t('sftp.rename')}
+              data-tip={t('sftp.rename')}
+              aria-label={t('sftp.rename')}
               disabled={busy}
               onClick={(e) => {
                 e.stopPropagation();
@@ -907,9 +1251,52 @@ function SftpPanel({
             >
               <PencilIcon size={13} />
             </button>
+            {entry.is_dir && (
+              <button
+                className="icon-btn"
+                data-tip={t('sftp.newFile')}
+                aria-label={t('sftp.newFile')}
+                disabled={busy}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setPromptState({ kind: 'newfile', dir: full });
+                }}
+              >
+                <FilePlusIcon size={13} />
+              </button>
+            )}
+            {entry.is_dir && (
+              <button
+                className="icon-btn"
+                data-tip={t('sftp.newFolder')}
+                aria-label={t('sftp.newFolder')}
+                disabled={busy}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setPromptState({ kind: 'mkdir', dir: full });
+                }}
+              >
+                <FolderPlusIcon size={13} />
+              </button>
+            )}
+            {entry.is_dir && (
+              <button
+                className="icon-btn"
+                data-tip={t('sftp.downloadFolder')}
+                aria-label={t('sftp.downloadFolder')}
+                disabled={busy}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void scanDownloadFolder(full);
+                }}
+              >
+                <FolderDownloadIcon size={13} />
+              </button>
+            )}
             <button
               className="icon-btn danger"
-              title={t('common.delete')}
+              data-tip={t('common.delete')}
+              aria-label={t('common.delete')}
               disabled={busy}
               onClick={(e) => {
                 e.stopPropagation();
@@ -949,6 +1336,10 @@ function SftpPanel({
         width: 'var(--right-panel-width, 400px)',
         display: hidden ? 'none' : undefined,
       }}
+      onPointerOver={onTipOver}
+      onPointerOut={onTipOut}
+      onFocusCapture={onTipFocus}
+      onBlurCapture={onTipBlur}
     >
       <div className="sftp-header">
         <div
@@ -964,7 +1355,8 @@ function SftpPanel({
         <div className="sftp-actions">
           <button
             className="icon-btn"
-            title={t('common.refresh')}
+            data-tip={t('sftp.refreshTree')}
+            aria-label={t('sftp.refreshTree')}
             onClick={refresh}
             disabled={busy}
           >
@@ -972,7 +1364,8 @@ function SftpPanel({
           </button>
           <button
             className="icon-btn"
-            title={t('sftp.uploadTitle')}
+            data-tip={t('sftp.uploadTitle')}
+            aria-label={t('sftp.uploadTitle')}
             onClick={handleUpload}
             disabled={busy}
           >
@@ -980,7 +1373,8 @@ function SftpPanel({
           </button>
           <button
             className="icon-btn"
-            title={t('sftp.uploadFolderTitle')}
+            data-tip={t('sftp.uploadFolderTitle')}
+            aria-label={t('sftp.uploadFolderTitle')}
             onClick={handleUploadFolder}
             disabled={busy}
           >
@@ -988,13 +1382,28 @@ function SftpPanel({
           </button>
           <button
             className="icon-btn"
-            title={t('sftp.newFolder')}
-            onClick={() => setPromptState({ kind: 'mkdir', dir: cwd })}
+            data-tip={t('sftp.downloadFileTitle')}
+            aria-label={t('sftp.downloadFileTitle')}
+            onClick={() => setPickMode('file')}
             disabled={busy}
           >
-            <FolderPlusIcon size={14} />
+            <DownloadIcon size={14} />
           </button>
-          <button className="icon-btn" title={t('common.close')} onClick={onClose}>
+          <button
+            className="icon-btn"
+            data-tip={t('sftp.downloadFolderTitle')}
+            aria-label={t('sftp.downloadFolderTitle')}
+            onClick={() => setPickMode('dir')}
+            disabled={busy}
+          >
+            <FolderDownloadIcon size={14} />
+          </button>
+          <button
+            className="icon-btn"
+            data-tip={t('common.close')}
+            aria-label={t('common.close')}
+            onClick={onClose}
+          >
             <XIcon size={14} />
           </button>
         </div>
@@ -1044,13 +1453,22 @@ function SftpPanel({
             ))}
             <button
               className="icon-btn sftp-edit-path"
-              title={t('sftp.editPath')}
+              data-tip={t('sftp.editPath')}
+              aria-label={t('sftp.editPath')}
               onClick={() => {
                 setPathInput(cwd);
                 setEditingPath(true);
               }}
             >
               <PencilIcon size={12} />
+            </button>
+            <button
+              className={`icon-btn sftp-mtime-toggle${showMtime ? ' on' : ''}`}
+              data-tip={showMtime ? t('sftp.hideMtime') : t('sftp.showMtime')}
+              aria-label={showMtime ? t('sftp.hideMtime') : t('sftp.showMtime')}
+              onClick={toggleMtime}
+            >
+              <ClockIcon size={12} />
             </button>
           </div>
         )}
@@ -1091,7 +1509,8 @@ function SftpPanel({
                   </span>
                   <button
                     className="icon-btn"
-                    title={t('sftp.cancelTransfer')}
+                    data-tip={t('sftp.cancelTransfer')}
+                    aria-label={t('sftp.cancelTransfer')}
                     onClick={() => cancelTransfer(tr.id)}
                   >
                     <XIcon size={12} />
@@ -1106,7 +1525,11 @@ function SftpPanel({
         </div>
       )}
 
-      <div className="sftp-body" ref={bodyRef}>
+      <div
+        className={`sftp-body${showMtime ? '' : ' no-mtime'}`}
+        ref={bodyRef}
+        onScroll={clearTip}
+      >
         {/* 根目录行：恒展开，cwd=/ 时可被选中 */}
         <div
           data-path="/"
@@ -1125,13 +1548,38 @@ function SftpPanel({
           <div className="sftp-row-actions">
             <button
               className="icon-btn"
-              title={t('sftp.openTerminalHere')}
+              data-tip={t('sftp.openTerminalHere')}
+              aria-label={t('sftp.openTerminalHere')}
               onClick={(e) => {
                 e.stopPropagation();
                 onOpenTerminalHere('/');
               }}
             >
               <TerminalIcon size={13} />
+            </button>
+            <button
+              className="icon-btn"
+              data-tip={t('sftp.newFile')}
+              aria-label={t('sftp.newFile')}
+              disabled={busy}
+              onClick={(e) => {
+                e.stopPropagation();
+                setPromptState({ kind: 'newfile', dir: '/' });
+              }}
+            >
+              <FilePlusIcon size={13} />
+            </button>
+            <button
+              className="icon-btn"
+              data-tip={t('sftp.newFolder')}
+              aria-label={t('sftp.newFolder')}
+              disabled={busy}
+              onClick={(e) => {
+                e.stopPropagation();
+                setPromptState({ kind: 'mkdir', dir: '/' });
+              }}
+            >
+              <FolderPlusIcon size={13} />
             </button>
           </div>
         </div>
@@ -1226,16 +1674,79 @@ function SftpPanel({
           onCancel={() => setConfirmDelete(null)}
         />
       )}
+      {downloadFolder && (
+        <ConfirmModal
+          title={t('sftp.downloadFolderTitle')}
+          body={downloadFolderBody(
+            downloadFolder.plan,
+            baseName(downloadFolder.remote),
+            t,
+          )}
+          confirmText={t('sftp.downloadFolderConfirm')}
+          danger={downloadFolder.plan.sensitive}
+          onConfirm={() => {
+            const req = downloadFolder;
+            setDownloadFolder(null);
+            void startFolderDownload(req.remote, req.plan);
+          }}
+          onCancel={() => setDownloadFolder(null)}
+        />
+      )}
+      {downloadOverwrite && (
+        <ConfirmModal
+          title={t('sftp.downloadOverwriteTitle')}
+          body={downloadOverwriteBody(downloadOverwrite.conflicts, t)}
+          confirmText={t('sftp.downloadOverwriteAll')}
+          danger
+          onConfirm={() => {
+            const req = downloadOverwrite;
+            setDownloadOverwrite(null);
+            void runDownloadFiles(req.dest, req.paths);
+          }}
+          onCancel={() => setDownloadOverwrite(null)}
+        />
+      )}
+      {downloadMerge && (
+        <ConfirmModal
+          title={t('sftp.downloadFolderMergeTitle')}
+          body={t('sftp.downloadFolderMergeBody', {
+            name: baseName(downloadMerge.remote),
+            path: joinLocalPath(downloadMerge.dest, baseName(downloadMerge.remote)),
+          })}
+          confirmText={t('sftp.downloadFolderMergeAction')}
+          danger
+          onConfirm={() => {
+            const req = downloadMerge;
+            setDownloadMerge(null);
+            void runFolderDownload(req.remote, req.dest, req.plan, true);
+          }}
+          onCancel={() => setDownloadMerge(null)}
+        />
+      )}
+      {pickMode && (
+        <SftpDownloadPicker
+          hostId={host.id}
+          mode={pickMode}
+          startPath={cwd}
+          onPickFiles={(paths) => void downloadFiles(paths)}
+          onPickDir={(path) => void scanDownloadFolder(path)}
+          onClose={() => setPickMode(null)}
+        />
+      )}
       {promptState && (
         <PromptModal
           // key 按 kind 区分：新建/重命名切换时强制重建，避免输入框残留上一次的值
           key={
             promptState.kind === 'rename'
               ? `rename-${promptState.entry.name}`
-              : 'mkdir'
+              : promptState.kind
           }
           title={
-            promptState.kind === 'mkdir' ? t('sftp.newFolder') : t('sftp.rename')
+            promptState.kind === 'mkdir'
+              ? t('sftp.newFolder')
+              : promptState.kind === 'newfile'
+                ? t('sftp.newFile')
+                : t('sftp.rename')
           }
           hint={
             promptState.kind === 'rename' && promptState.entry.sensitive
@@ -1245,7 +1756,9 @@ function SftpPanel({
           label={
             promptState.kind === 'mkdir'
               ? t('sftp.newFolderLabel')
-              : t('sftp.newNameLabel')
+              : promptState.kind === 'newfile'
+                ? t('sftp.newFileLabel')
+                : t('sftp.newNameLabel')
           }
           initialValue={
             promptState.kind === 'rename' ? promptState.entry.name : ''
@@ -1253,12 +1766,33 @@ function SftpPanel({
           placeholder={
             promptState.kind === 'mkdir'
               ? t('sftp.newFolderPlaceholder')
-              : undefined
+              : promptState.kind === 'newfile'
+                ? t('sftp.newFilePlaceholder')
+                : undefined
           }
           onOk={submitPrompt}
           onCancel={() => setPromptState(null)}
         />
       )}
+      {tip &&
+        createPortal(
+          <div
+            className={`icon-tip${tip.below ? ' below' : ''}`}
+            style={{
+              // 右对齐时必须用 right 定位让气泡向左生长：
+              // 若用 left + translateX(-100%)，fixed 元素的可用宽度只剩
+              // 「锚点到视口右缘」几个像素，中文会被逐字断行
+              ...(tip.alignRight
+                ? { right: window.innerWidth - tip.x }
+                : { left: tip.x }),
+              top: tip.y,
+              transform: `translateY(${tip.below ? '0' : '-100%'})`,
+            }}
+          >
+            {tip.label}
+          </div>,
+          document.body,
+        )}
     </aside>
   );
 }

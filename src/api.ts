@@ -44,6 +44,7 @@ import type {
   RemediationStepInput,
   SftpEntry,
   SftpFileContent,
+  SftpDownloadDirPlan,
   SftpUploadDirPlan,
   SftpWriteOutcome,
 } from './types';
@@ -141,6 +142,33 @@ export const sftpUploadDir = (
     hostId,
     local,
     remote,
+    transferId,
+    confirmed,
+    mergeConfirmed,
+  });
+/** 目录下载预检：统计远端目录的文件/目录数与总大小，标记敏感目标与跳过项 */
+export const sftpDownloadDirPlan = (hostId: string, remote: string) =>
+  invoke<SftpDownloadDirPlan>('sftp_download_dir_plan', { hostId, remote });
+/** 本地下载目标检查：返回 none / dir / file（同名目录需要合并确认） */
+export const sftpLocalTargetState = (local: string, name: string) =>
+  invoke<'none' | 'dir' | 'file'>('sftp_local_target_state', { local, name });
+/**
+ * 下载整个远端目录到所选本地目录（以远端目录名为子目录）。
+ * `confirmed` 表示用户已确认目录内的敏感路径，
+ * `mergeConfirmed` 表示已确认合并覆盖本地已存在的同名目录。
+ */
+export const sftpDownloadDir = (
+  hostId: string,
+  remote: string,
+  local: string,
+  transferId: string,
+  confirmed: boolean,
+  mergeConfirmed: boolean,
+) =>
+  invoke<SftpResult>('sftp_download_dir', {
+    hostId,
+    remote,
+    local,
     transferId,
     confirmed,
     mergeConfirmed,

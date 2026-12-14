@@ -17,7 +17,7 @@ import { shell } from '@codemirror/legacy-modes/mode/shell';
 import { nginx } from '@codemirror/legacy-modes/mode/nginx';
 import { properties } from '@codemirror/legacy-modes/mode/properties';
 import { dockerFile } from '@codemirror/legacy-modes/mode/dockerfile';
-import { sftpReadFile, sftpWriteFile } from '../api';
+import { sftpCheckSensitive, sftpReadFile, sftpWriteFile } from '../api';
 import { useT } from '../i18n';
 import type { Host } from '../types';
 import { fmtError } from '../utils/errors';
@@ -31,12 +31,16 @@ interface Props {
   /** 远端文件绝对路径 */
   path: string;
   tabKey: number;
+  /** 新建文件：不读取远端，以空内容打开，首次保存时才创建文件 */
+  createNew?: boolean;
   theme: 'dark' | 'light';
   /** 右侧文件面板是否展开（编辑文件时仍可继续浏览目录） */
   sftpOpen: boolean;
   onToggleSftp: () => void;
   /** 脏状态变化：供标签栏展示与关闭前确认使用 */
   onDirtyChange: (tabKey: number, dirty: boolean) => void;
+  /** 保存成功：通知文件面板刷新该文件所在目录（新建/修改立即出现在树中） */
+  onSaved?: (path: string) => void;
   onClose: () => void;
   onNotify: (kind: ToastItem['kind'], message: string) => void;
 }
@@ -116,10 +120,12 @@ export default function FileEditor({
   host,
   path,
   tabKey,
+  createNew = false,
   theme,
   sftpOpen,
   onToggleSftp,
   onDirtyChange,
+  onSaved,
   onClose,
   onNotify,
 }: Props) {
@@ -137,6 +143,8 @@ export default function FileEditor({
   const [size, setSize] = useState(0);
   const [mtime, setMtime] = useState(0);
   const [sensitive, setSensitive] = useState(false);
+  /** 新建文件模式：首次保存成功前为 true（不读取远端、隐藏重新加载） */
+  const [isNew, setIsNew] = useState(createNew);
   /** 敏感路径保存确认：非 null 表示待确认的待写内容 */
   const [pendingContent, setPendingContent] = useState<string | null>(null);
   const [confirmReload, setConfirmReload] = useState(false);
@@ -154,8 +162,31 @@ export default function FileEditor({
   const themeCompartment = useRef(new Compartment());
   const dirtyRef = useRef(false);
   const saveRef = useRef<() => void>(() => {});
+  /** 新建文件模式（首次保存成功前为 true） */
+  const isNewRef = useRef(createNew);
 
   const load = useCallback(async () => {
+    if (isNewRef.current) {
+      // 新建文件：远端尚不存在，不读取；空内容作为基线并初始标记为未保存，
+      // 用户填写后（或直接）点保存即在远端创建，取消关闭不会留下空文件。
+      setLoading(false);
+      setLoadError(null);
+      setSaveError(null);
+      setDoc('');
+      setDocSeq((s) => s + 1);
+      setSize(0);
+      setMtime(0);
+      baselineRef.current = '';
+      eolRef.current = '\n';
+      mtimeRef.current = null;
+      dirtyRef.current = true;
+      setDirty(true);
+      onDirtyChange(tabKey, true);
+      void sftpCheckSensitive(path)
+        .then((s) => setSensitive(s))
+        .catch(() => {});
+      return;
+    }
     setLoading(true);
     setLoadError(null);
     setSaveError(null);
@@ -274,10 +305,14 @@ export default function FileEditor({
         mtimeRef.current = res.mtime || null;
         setMtime(res.mtime || mtime);
         setSize(new Blob([content]).size);
+        // 新建文件保存成功：远端已创建，后续重新加载/并发检测按普通文件处理
+        isNewRef.current = false;
+        setIsNew(false);
         dirtyRef.current = false;
         setDirty(false);
         onDirtyChange(tabKey, false);
         onNotify('success', t('editor.savedToast', { name: baseName(path) }));
+        onSaved?.(path);
       } catch (e) {
         const message = fmtError(e);
         setSaveError(message);
@@ -286,7 +321,7 @@ export default function FileEditor({
         setSaving(false);
       }
     },
-    [host.id, path, mtime, onDirtyChange, onNotify, tabKey, t],
+    [host.id, path, mtime, onDirtyChange, onNotify, onSaved, tabKey, t],
   );
 
   // 编辑器内容按原文件换行符取回；未修改时不触发写入（避免无谓的远端写与审计记录）
@@ -346,14 +381,16 @@ export default function FileEditor({
                 ? t('common.save')
                 : t('editor.saved')}
           </button>
-          <button
-            className="btn ghost small"
-            onClick={() => (dirty ? setConfirmReload(true) : reload())}
-            disabled={loading || saving}
-            title={t('editor.reloadTitle')}
-          >
-            <RefreshIcon size={13} /> {t('editor.reload')}
-          </button>
+          {!isNew && (
+            <button
+              className="btn ghost small"
+              onClick={() => (dirty ? setConfirmReload(true) : reload())}
+              disabled={loading || saving}
+              title={t('editor.reloadTitle')}
+            >
+              <RefreshIcon size={13} /> {t('editor.reload')}
+            </button>
+          )}
           <button
             className={`btn ghost small${sftpOpen ? ' active' : ''}`}
             onClick={onToggleSftp}
@@ -372,9 +409,15 @@ export default function FileEditor({
         {!loading && loadError && <span className="err">{loadError}</span>}
         {!loading && !loadError && (
           <>
-            <span>{formatBytes(size)}</span>
-            <span>{t('editor.modifiedAt', { time: formatMtime(mtime) })}</span>
-            {dirty && <span className="dirty">{t('editor.unsaved')}</span>}
+            {isNew ? (
+              <span className="dirty">{t('editor.newFile')}</span>
+            ) : (
+              <>
+                <span>{formatBytes(size)}</span>
+                <span>{t('editor.modifiedAt', { time: formatMtime(mtime) })}</span>
+                {dirty && <span className="dirty">{t('editor.unsaved')}</span>}
+              </>
+            )}
             {saving && <span>{t('editor.writing')}</span>}
           </>
         )}

@@ -487,6 +487,44 @@ export const en: Dict = {
   'sftp.editPath': 'Edit path',
   'sftp.expand': 'Expand',
   'sftp.collapse': 'Collapse',
+  'sftp.refreshTree': 'Refresh directory tree',
+  'sftp.showMtime': 'Show modification time',
+  'sftp.hideMtime': 'Hide modification time',
+  'sftp.downloadFileTitle': 'Download files',
+  'sftp.downloadFolderTitle': 'Download folder',
+  'sftp.downloadFolder': 'Download folder',
+  'sftp.downloadCount': 'Download ({n})',
+  'sftp.downloadFailed': 'Download failed ({n}): {list}',
+  'sftp.downloadDuplicateSkipped':
+    'Skipped {n} file(s) with the same name selected from different directories',
+  'sftp.downloadOverwriteTitle': 'Overwrite local files',
+  'sftp.downloadOverwriteHead': 'The following {n} files already exist locally:',
+  'sftp.downloadOverwriteMore': '· {n} more not listed',
+  'sftp.downloadOverwriteNote': 'Continuing will overwrite these files.',
+  'sftp.downloadOverwriteAll': 'Overwrite all',
+  'sftp.pickFilesHint': 'Click files to select; multi-select supported',
+  'sftp.pickedFiles': '{n} file(s) selected',
+  'sftp.pickFolderHint': 'The folder shown below will be downloaded',
+  'sftp.downloadFolderCurrent': 'Download this folder',
+  'sftp.downloadFolderSummary':
+    'Download folder "{name}": {files} file(s) ({size}) across {dirs} folder(s).',
+  'sftp.downloadFolderDestHint': 'You will choose the local destination after confirming.',
+  'sftp.downloadFolderSkipped':
+    '{n} symlink or locally unsupported entr(ies) will be skipped.',
+  'sftp.downloadFolderSensitive':
+    'The folder contains sensitive paths (SSH/credentials/cron/systemd, etc.); confirm you really want to download it.',
+  'sftp.downloadFolderConfirm': 'Choose destination',
+  'sftp.downloadFolderMergeTitle': 'Merge into the local folder',
+  'sftp.downloadFolderMergeBody':
+    'The local folder already exists:\n{path}\n\nContinuing merges into it and overwrites same-name files. Continue?',
+  'sftp.downloadFolderMergeAction': 'Merge and overwrite',
+  'sftp.downloadFolderLocalFileConflict':
+    'A local file named "{name}" already exists; choose another destination',
+  'sftp.newFile': 'New file',
+  'sftp.newFileLabel': 'File name',
+  'sftp.newFilePlaceholder': 'e.g. app.log',
+  'sftp.invalidFileName': 'File names cannot contain path separators',
+  'sftp.fileExists': '"{name}" already exists; choose another name',
 
   // ---------- Built-in file editor ----------
   'editor.sensitive': 'Sensitive',
@@ -499,6 +537,7 @@ export const en: Dict = {
   'editor.collapseSftp': 'Collapse the file panel',
   'editor.expandSftp': 'Expand the file panel to keep browsing directories',
   'editor.modifiedAt': 'Modified {time}',
+  'editor.newFile': 'New file (created on save)',
   'editor.unsaved': 'Unsaved',
   'editor.writing': 'Writing to remote…',
   'editor.saveFailed': 'Save failed',

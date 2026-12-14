@@ -1772,6 +1772,528 @@ pub async fn sftp_upload_dir(
     })
 }
 
+/// 目录下载预检结果：数量/大小统计 + 敏感目标与跳过项，
+/// 前端据此展示一次目录级确认后再选择本地保存位置。
+#[derive(Serialize)]
+pub struct SftpDownloadDirPlan {
+    pub files: usize,
+    pub dirs: usize,
+    pub total_bytes: u64,
+    /// 被跳过的符号链接或无法在本地保存的条目
+    pub skipped: usize,
+    /// 目录内任一目标命中敏感规则（需要用户确认）
+    pub sensitive: bool,
+}
+
+/// 远端目录扫描结果（下载方向）：目录与文件都按相对路径记录。
+struct RemoteDownloadScan {
+    dirs: Vec<String>,
+    files: Vec<RemoteDownloadFile>,
+    total_bytes: u64,
+    skipped: usize,
+    sensitive: bool,
+}
+
+struct RemoteDownloadFile {
+    rel: String,
+    size: u64,
+}
+
+/// 递归扫描远端待下载目录：跳过符号链接（避免链接环与越界），
+/// 目标命中敏感规则时标记 sensitive 供上层确认。
+async fn scan_remote_download_dir(
+    sftp: &SftpSession,
+    root: &str,
+) -> Result<RemoteDownloadScan, String> {
+    let mut scan = RemoteDownloadScan {
+        dirs: Vec::new(),
+        files: Vec::new(),
+        total_bytes: 0,
+        skipped: 0,
+        sensitive: is_sensitive_remote_path(root) || sensitive_dir_target(root),
+    };
+    let mut stack: Vec<(String, String)> = vec![(root.to_string(), String::new())];
+    while let Some((dir_abs, rel_dir)) = stack.pop() {
+        let entries = list_dir(sftp, &dir_abs).await?;
+        for entry in entries {
+            let rel = if rel_dir.is_empty() {
+                entry.name.clone()
+            } else {
+                format!("{rel_dir}/{}", entry.name)
+            };
+            let abs = join_remote_rel(&dir_abs, &entry.name);
+            if entry.is_symlink {
+                scan.skipped += 1;
+                continue;
+            }
+            if entry.is_dir {
+                if is_sensitive_remote_path(&abs) || sensitive_dir_target(&abs) {
+                    scan.sensitive = true;
+                }
+                scan.dirs.push(rel.clone());
+                stack.push((abs, rel));
+            } else {
+                if is_sensitive_remote_path(&abs) {
+                    scan.sensitive = true;
+                }
+                scan.total_bytes += entry.size;
+                scan.files.push(RemoteDownloadFile {
+                    rel,
+                    size: entry.size,
+                });
+            }
+        }
+    }
+    // 父目录必须先创建：按层级深度升序；同层按名称保证行为稳定
+    scan.dirs.sort_by(|a, b| {
+        a.matches('/')
+            .count()
+            .cmp(&b.matches('/').count())
+            .then_with(|| a.cmp(b))
+    });
+    scan.files.sort_by(|a, b| a.rel.cmp(&b.rel));
+    Ok(scan)
+}
+
+/// 只接受可安全拼接到本地目录下的相对路径：拒绝空段、`.`/`..`
+/// 与 Windows 下的 `\` / `:`，避免远端文件名在本机造成路径逃逸。
+fn valid_local_rel(rel: &str) -> bool {
+    rel.split('/').all(|seg| {
+        !seg.is_empty()
+            && seg != "."
+            && seg != ".."
+            && !seg.contains(|c: char| c == '\\' || c == ':')
+    })
+}
+
+/// 远端目录名（用于本地目标子目录名）；根目录或非法名返回 None。
+fn remote_dir_name(path: &str) -> Option<&str> {
+    let trimmed = path.trim_end_matches('/');
+    let name = trimmed.rsplit('/').next().unwrap_or("");
+    if name.is_empty() || name == "." || name == ".." {
+        None
+    } else {
+        Some(name)
+    }
+}
+
+/// 下载前预检：统计远端待下载目录的文件/目录数与总大小，标记敏感目标。
+#[tauri::command]
+pub async fn sftp_download_dir_plan(
+    db: State<'_, Arc<Db>>,
+    russh: State<'_, RusshManager>,
+    manager: State<'_, SftpSessionManager>,
+    host_id: String,
+    remote: String,
+) -> Result<SftpDownloadDirPlan, String> {
+    let host = crate::hosts::load_host(&db, &host_id)?;
+    with_browse_sftp(&manager, &russh, &host, Duration::from_secs(120), |sftp| {
+        let remote = remote.clone();
+        Box::pin(async move {
+            let meta = sftp.metadata(remote.as_str()).await.map_err(|e| {
+                format!("{}: {e}", crate::i18n::t("读取远程目录信息失败", "Failed to read the remote directory info"))
+            })?;
+            if !meta.file_type().is_dir() {
+                return Err(not_a_directory(&remote));
+            }
+            let scan = scan_remote_download_dir(sftp, &remote).await?;
+            Ok(SftpDownloadDirPlan {
+                files: scan.files.len(),
+                dirs: scan.dirs.len(),
+                total_bytes: scan.total_bytes,
+                skipped: scan.skipped,
+                sensitive: scan.sensitive,
+            })
+        })
+    })
+    .await
+}
+
+/// 目录下载结果：计数与失败明细，统一生成中英文摘要。
+struct DownloadDirOutcome {
+    downloaded: usize,
+    failed: usize,
+    failures: Vec<String>,
+    bytes: u64,
+    skipped: usize,
+}
+
+impl DownloadDirOutcome {
+    fn text(&self) -> String {
+        let total = self.downloaded + self.failed;
+        if crate::i18n::is_en() {
+            let mut text = if self.failed == 0 {
+                format!(
+                    "Downloaded {} file(s) ({})",
+                    self.downloaded,
+                    human_bytes(self.bytes)
+                )
+            } else {
+                format!(
+                    "Downloaded {}/{} file(s); {} failed: {}",
+                    self.downloaded,
+                    total,
+                    self.failed,
+                    self.failures.join("; ")
+                )
+            };
+            if self.skipped > 0 {
+                text.push_str(&format!(
+                    "; skipped {} symlink or locally unsupported entr(ies)",
+                    self.skipped
+                ));
+            }
+            text
+        } else {
+            let mut text = if self.failed == 0 {
+                format!(
+                    "已下载 {} 个文件（{}）",
+                    self.downloaded,
+                    human_bytes(self.bytes)
+                )
+            } else {
+                format!(
+                    "已下载 {}/{} 个文件，{} 个失败：{}",
+                    self.downloaded,
+                    total,
+                    self.failed,
+                    self.failures.join("；")
+                )
+            };
+            if self.skipped > 0 {
+                text.push_str(&format!(
+                    "；已跳过 {} 个符号链接或无法在本地保存的条目",
+                    self.skipped
+                ));
+            }
+            text
+        }
+    }
+}
+
+/// 单文件下载到本地：canonical 后校验敏感真实目标，临时文件 + rename 原子替换。
+/// `progress_total` 为整批目录的总字节数（进度条总量），`progress_base` 为已完成部分；
+/// 单文件下载时传文件大小与 0。
+#[allow(clippy::too_many_arguments)]
+async fn download_remote_file_to_local(
+    sftp: &SftpSession,
+    remote: &str,
+    local_path: &Path,
+    progress_total: u64,
+    progress_base: u64,
+    transfer_id: &str,
+    app: &AppHandle,
+    cancelled: &AtomicBool,
+) -> Result<u64, String> {
+    let real = sftp
+        .canonicalize(remote)
+        .await
+        .map_err(|e| format!("{}: {e}", crate::i18n::t("读取远程文件信息失败", "Failed to read remote file info")))?;
+    if resolved_target_is_sensitive(remote, &real) {
+        return Err(if crate::i18n::is_en() {
+            format!("{remote} resolves to a sensitive path ({real}); download rejected")
+        } else {
+            format!("{remote} 解析到敏感路径（{real}），已拒绝下载")
+        });
+    }
+    let mut src = sftp
+        .open(real.clone())
+        .await
+        .map_err(|e| format!("{}: {e}", crate::i18n::t("打开远程文件失败", "Failed to open the remote file")))?;
+    let meta = src
+        .metadata()
+        .await
+        .map_err(|e| format!("{}: {e}", crate::i18n::t("读取远程文件信息失败", "Failed to read remote file info")))?;
+    if meta.file_type().is_dir() {
+        return Err(crate::i18n::t("远端路径是目录，无法下载文件", "The remote path is a directory; cannot download a file").to_string());
+    }
+    let total = meta.len();
+    let temp = local_path.with_file_name(format!(
+        ".{}.buffterm-{}.part",
+        local_path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default(),
+        uuid::Uuid::new_v4().simple()
+    ));
+    let mut dst = tokio::fs::File::create(&temp)
+        .await
+        .map_err(|e| format!("{}: {e}", crate::i18n::t("创建本地临时文件失败", "Failed to create the local temporary file")))?;
+    let count = match copy_with_progress(
+        &mut src,
+        &mut dst,
+        progress_total,
+        None,
+        progress_base,
+        transfer_id,
+        "download",
+        app,
+        cancelled,
+    )
+    .await
+    {
+        Ok(count) => count,
+        Err(e) => {
+            let _ = tokio::fs::remove_file(&temp).await;
+            return Err(e);
+        }
+    };
+    if let Err(message) = ensure_download_complete(total, count) {
+        let _ = tokio::fs::remove_file(&temp).await;
+        return Err(message);
+    }
+    if let Err(e) = dst.flush().await {
+        let _ = tokio::fs::remove_file(&temp).await;
+        return Err(format!("{}: {e}", crate::i18n::t("刷新本地文件失败", "Failed to flush the local file")));
+    }
+    if let Err(e) = dst.sync_all().await {
+        let _ = tokio::fs::remove_file(&temp).await;
+        return Err(format!("{}: {e}", crate::i18n::t("同步本地文件失败", "Failed to sync the local file")));
+    }
+    drop(dst);
+    let _ = src.close().await;
+    if let Err(e) = tokio::fs::rename(&temp, local_path).await {
+        let _ = tokio::fs::remove_file(&temp).await;
+        return Err(format!("{}: {e}", crate::i18n::t("替换本地文件失败", "Failed to replace the local file")));
+    }
+    Ok(count)
+}
+
+/// 检查下载目标：本地目录下是否已存在同名子目录/文件（用于合并覆盖确认）。
+/// 返回 "none" / "dir" / "file"。
+#[tauri::command]
+pub async fn sftp_local_target_state(local: String, name: String) -> Result<String, String> {
+    validate_local_path(&local)?;
+    if !valid_local_rel(&name) || name.contains('/') {
+        return Err(crate::i18n::t("本地目标名不合法", "Invalid local target name").to_string());
+    }
+    let target = Path::new(&local).join(&name);
+    Ok(match tokio::fs::symlink_metadata(&target).await {
+        Ok(meta) => {
+            if meta.is_dir() {
+                "dir".to_string()
+            } else {
+                "file".to_string()
+            }
+        }
+        Err(_) => "none".to_string(),
+    })
+}
+
+/// 本地目录安全检查：解析真实路径后拒绝敏感位置，
+/// 防止预置的本地符号链接把下载文件写进凭据/系统目录。
+async fn ensure_local_dir_safe(path: &Path) -> Result<(), String> {
+    let real = tokio::fs::canonicalize(path).await.map_err(|e| {
+        format!(
+            "{} {}: {e}",
+            crate::i18n::t("解析本地目标目录失败", "Failed to resolve the local destination directory"),
+            path.display()
+        )
+    })?;
+    if crate::safety::is_sensitive_path(&real.to_string_lossy()) {
+        return Err(if crate::i18n::is_en() {
+            format!(
+                "The local destination resolves to a sensitive path ({}); download rejected",
+                real.display()
+            )
+        } else {
+            format!("本地目标解析到敏感路径（{}），已拒绝下载", real.display())
+        });
+    }
+    Ok(())
+}
+
+/// 下载整个远端目录：一次 SFTP 会话内按层级建本地目录并逐文件下载，
+/// 目标子目录名取自远端目录名并创建在所选本地目录下。
+/// 单个文件失败不中断整批（取消除外），最后汇总成功/失败数量。
+#[tauri::command]
+pub async fn sftp_download_dir(
+    app: AppHandle,
+    registry: State<'_, SftpTransferRegistry>,
+    db: State<'_, Arc<Db>>,
+    russh: State<'_, RusshManager>,
+    host_id: String,
+    remote: String,
+    local: String,
+    transfer_id: String,
+    confirmed: Option<bool>,
+    merge_confirmed: Option<bool>,
+) -> Result<SftpResult, String> {
+    let host = crate::hosts::load_host(&db, &host_id)?;
+    validate_local_path(&local)?;
+    let confirmed = confirmed.unwrap_or(false);
+    let merge_confirmed = merge_confirmed.unwrap_or(false);
+    let root_name = remote_dir_name(&remote)
+        .ok_or_else(|| crate::i18n::t("无法下载根目录", "Cannot download the root directory").to_string())?;
+    let local_root = PathBuf::from(&local).join(root_name);
+    // 本地目标预检：已存在的同名目录需要合并确认，同名文件无法合并
+    if let Ok(meta) = tokio::fs::symlink_metadata(&local_root).await {
+        if !meta.is_dir() {
+            return Err(if crate::i18n::is_en() {
+                format!(
+                    "{} already exists locally as a file; cannot download a folder there",
+                    local_root.display()
+                )
+            } else {
+                format!("本地已存在同名文件 {}，无法作为目录下载", local_root.display())
+            });
+        }
+        if !merge_confirmed {
+            return Err(if crate::i18n::is_en() {
+                format!(
+                    "{} already exists locally; merging requires confirmation",
+                    local_root.display()
+                )
+            } else {
+                format!("本地已存在 {}，合并覆盖需要确认", local_root.display())
+            });
+        }
+    }
+    let started = Instant::now();
+    let cancelled = registry.register(&transfer_id, &host_id);
+    let result = with_sftp(&russh, &host, TRANSFER_TIMEOUT, |sftp| {
+        let remote = remote.clone();
+        let local_root = local_root.clone();
+        let transfer_id = transfer_id.clone();
+        let app = app.clone();
+        let cancelled = cancelled.clone();
+        Box::pin(async move {
+            let meta = sftp.metadata(remote.as_str()).await.map_err(|e| {
+                format!("{}: {e}", crate::i18n::t("读取远程目录信息失败", "Failed to read the remote directory info"))
+            })?;
+            if !meta.file_type().is_dir() {
+                return Err(not_a_directory(&remote));
+            }
+            let scan = scan_remote_download_dir(sftp, &remote).await?;
+            if scan.sensitive && !confirmed {
+                return Err(if crate::i18n::is_en() {
+                    format!("{remote} contains sensitive paths; downloading requires confirmation")
+                } else {
+                    format!("{remote} 包含敏感路径，下载需要确认")
+                });
+            }
+            if cancelled.load(Ordering::SeqCst) {
+                return Err(crate::i18n::t("传输已取消", "Transfer cancelled").to_string());
+            }
+            tokio::fs::create_dir_all(&local_root).await.map_err(|e| {
+                format!(
+                    "{} {}: {e}",
+                    crate::i18n::t("创建本地目录失败", "Failed to create the local directory"),
+                    local_root.display()
+                )
+            })?;
+            ensure_local_dir_safe(&local_root).await?;
+            let mut skipped = scan.skipped;
+            for rel in &scan.dirs {
+                if cancelled.load(Ordering::SeqCst) {
+                    return Err(crate::i18n::t("传输已取消", "Transfer cancelled").to_string());
+                }
+                if !valid_local_rel(rel) {
+                    skipped += 1;
+                    continue;
+                }
+                let path = local_root.join(rel);
+                tokio::fs::create_dir_all(&path).await.map_err(|e| {
+                    format!(
+                        "{} {}: {e}",
+                        crate::i18n::t("创建本地目录失败", "Failed to create the local directory"),
+                        path.display()
+                    )
+                })?;
+                ensure_local_dir_safe(&path).await?;
+            }
+            let mut downloaded = 0usize;
+            let mut failed = 0usize;
+            let mut failures: Vec<String> = Vec::new();
+            let mut downloaded_bytes = 0u64;
+            let mut progress_done = 0u64;
+            for file in &scan.files {
+                if cancelled.load(Ordering::SeqCst) {
+                    return Err(crate::i18n::t("传输已取消", "Transfer cancelled").to_string());
+                }
+                if !valid_local_rel(&file.rel) {
+                    skipped += 1;
+                    progress_done += file.size;
+                    continue;
+                }
+                let remote_file = join_remote_rel(&remote, &file.rel);
+                let local_path = local_root.join(&file.rel);
+                if let Some(parent) = local_path.parent() {
+                    if let Err(e) = tokio::fs::create_dir_all(parent).await {
+                        failed += 1;
+                        progress_done += file.size;
+                        if failures.len() < UPLOAD_DIR_FAILURE_PREVIEW {
+                            failures.push(format!("{}: {e}", file.rel));
+                        }
+                        continue;
+                    }
+                }
+                match download_remote_file_to_local(
+                    sftp,
+                    &remote_file,
+                    &local_path,
+                    scan.total_bytes,
+                    progress_done,
+                    &transfer_id,
+                    &app,
+                    &cancelled,
+                )
+                .await
+                {
+                    Ok(count) => {
+                        downloaded += 1;
+                        downloaded_bytes += count;
+                    }
+                    Err(e) => {
+                        // 取消要立刻终止整批；单文件业务错误只记录并继续
+                        if cancelled.load(Ordering::SeqCst) {
+                            return Err(e);
+                        }
+                        failed += 1;
+                        if failures.len() < UPLOAD_DIR_FAILURE_PREVIEW {
+                            failures.push(format!("{}: {e}", file.rel));
+                        }
+                    }
+                }
+                progress_done += file.size;
+            }
+            Ok(DownloadDirOutcome {
+                downloaded,
+                failed,
+                failures,
+                bytes: downloaded_bytes,
+                skipped,
+            })
+        })
+    })
+    .await;
+    registry.remove(&transfer_id);
+    let audit_result = match &result {
+        Ok(outcome) => outcome.text(),
+        Err(e) => e.clone(),
+    };
+    let status = match &result {
+        Ok(outcome) if outcome.failed == 0 => "ok",
+        _ => "error",
+    };
+    let sensitive = is_sensitive_remote_path(&remote) || sensitive_dir_target(&remote);
+    write_sftp_audit(
+        &db,
+        &host,
+        "sftp_download_dir",
+        &remote,
+        if sensitive { "approved" } else { "auto" },
+        status,
+        Some(&audit_result),
+        started.elapsed().as_millis() as u64,
+    );
+    let outcome = result?;
+    Ok(SftpResult {
+        ok: outcome.failed == 0,
+        text: outcome.text(),
+    })
+}
+
 #[tauri::command]
 pub async fn sftp_delete(
     db: State<'_, Arc<Db>>,

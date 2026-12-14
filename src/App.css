@@ -1574,36 +1574,49 @@ input::placeholder {
   min-width: 0;
 }
 
-/* GitHub 标志是纯黑色图形，放在深色底上几乎不可见：
-   用白色圆形底托出，并在黑标志外留一圈白边 */
+/* GitHub 仓库入口：仅图标，节省版本行宽度。
+   交互：描边圆圈 + 灰色图标，悬停整体变白（浅色主题随 --text 变深）并轻微上浮 */
 .version-github {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
+  display: inline-grid;
+  place-items: center;
   flex: none;
   padding: 0;
   border: none;
   background: none;
   color: var(--faint);
-  font-family: var(--mono);
-  font-size: 10.5px;
   line-height: 1;
   cursor: pointer;
-  transition: color 0.15s;
+  transition: transform 0.15s ease;
 }
 
 .version-github:hover {
-  color: var(--text);
+  transform: translateY(-1px);
+}
+
+.version-github:active {
+  transform: translateY(0);
 }
 
 .version-github-badge {
   display: inline-grid;
   place-items: center;
-  width: 15px;
-  height: 15px;
+  width: 17px;
+  height: 17px;
   border-radius: 50%;
-  background: #fff;
-  color: #10131a;
+  /* 边框跟随图标颜色：初始灰色，悬停变白 */
+  border: 1px solid currentColor;
+  background: transparent;
+  color: var(--faint);
+  transition:
+    color 0.15s,
+    box-shadow 0.15s,
+    background 0.15s;
+}
+
+.version-github:hover .version-github-badge {
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
 }
 
 /* ============ 操作审计 ============ */
@@ -2373,6 +2386,18 @@ input::placeholder {
   margin-left: auto;
 }
 
+/* 修改时间列显隐开关：开启时用强调色提示时间列正在展示 */
+.sftp-mtime-toggle {
+  flex: none;
+  margin-left: 2px;
+  width: 24px;
+  height: 24px;
+}
+
+.sftp-mtime-toggle.on {
+  color: var(--accent-2);
+}
+
 /* 目录树行：左侧留出自适应缩进，chevron 固定宽度占位让文件名对齐 */
 .sftp-chevron {
   flex: none;
@@ -2476,6 +2501,12 @@ button.sftp-chevron:hover {
   flex: none;
 }
 
+/* 顶部 6 个操作按钮：收窄一些，把宽度留给主机名与目录树 */
+.sftp-actions .icon-btn {
+  width: 26px;
+  height: 26px;
+}
+
 .sftp-body {
   flex: 1;
   min-height: 0;
@@ -2550,17 +2581,15 @@ button.sftp-chevron:hover {
   font-size: 11px;
 }
 
-/* 窄面板优先保证文件路径的可读宽度：行内固定列（内边距 + 箭头 + 图标 + 间距 +
-   大小 70 + 时间 96）约 249px，面板最窄 280px 时文件名只剩 ~30px。
-   宽度低于 360px 时隐藏时间列，拉宽自动恢复 */
+/* 手动隐藏修改时间列：面板较窄时给文件名留出更多宽度 */
+.sftp-body.no-mtime .sftp-mtime {
+  display: none;
+}
+
+/* 窄面板兜底：宽度低于 360px 时同样隐藏时间列，拉宽自动恢复 */
 @container sftp-files (max-width: 359px) {
   .sftp-mtime {
     display: none;
-  }
-
-  /* 时间列消失后悬浮操作按钮改为盖在大小列上，同样要遮掉文字避免透出 */
-  .sftp-row:hover .sftp-size {
-    visibility: hidden;
   }
 }
 
@@ -2574,7 +2603,7 @@ button.sftp-chevron:hover {
 }
 
 /* 操作按钮悬浮在行内容之上：不占布局空间（列宽不为其让位），
-   悬浮该行时覆盖在时间列上方，并把时间隐藏掉避免文字透出。
+   悬浮该行时覆盖在时间/大小列上方。不透明底色避免底层文字透出；
    未悬浮时 pointer-events 关闭，避免不可见的按钮抢走时间区域的点击 */
 .sftp-row-actions {
   position: absolute;
@@ -2583,6 +2612,9 @@ button.sftp-chevron:hover {
   transform: translateY(-50%);
   display: flex;
   gap: 2px;
+  padding: 0 2px;
+  border-radius: 7px;
+  background: var(--panel-2);
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.12s;
@@ -2593,11 +2625,12 @@ button.sftp-chevron:hover {
   pointer-events: auto;
 }
 
-.sftp-row:hover .sftp-mtime {
-  visibility: hidden;
+/* 选中行的悬浮底色由强调色混合而来，按钮组底色跟随，避免出现色块补丁 */
+.sftp-row.selected:hover .sftp-row-actions {
+  background: color-mix(in srgb, var(--accent) 20%, var(--panel));
 }
 
-/* 22px：文件行 4 个按钮（94px）正好落在 96px 的时间列内，不侵占文件大小列。
+/* 22px：目录行最多 6 个按钮（约 146px），恰好覆盖大小+时间两列（166px）。
    必须把浏览器默认的 button padding（1px 6px）归零：否则内容区只剩 8px，
    13px 的图标会溢出，grid 对溢出子项的居中会退化成靠一侧对齐 → 图标偏右 */
 .sftp-row-actions .icon-btn {
@@ -2608,6 +2641,34 @@ button.sftp-chevron:hover {
 
 .sftp-row-actions .icon-btn svg {
   display: block;
+}
+
+/* 图标气泡提示：portal 渲染为 fixed 定位，避免被面板滚动容器裁剪。
+   单行展示：不允许换行，宽度交给内容决定 */
+.icon-tip {
+  position: fixed;
+  z-index: 500;
+  pointer-events: none;
+  width: max-content;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--panel-3);
+  color: var(--text);
+  font-size: 11.5px;
+  line-height: 1.35;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  white-space: nowrap;
+  animation: icon-tip-in 0.12s ease;
+}
+
+@keyframes icon-tip-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 /* ============ 监控面板 ============ */
@@ -4684,6 +4745,19 @@ button.sftp-chevron:hover {
   font-size: 10px;
   color: var(--accent-ai);
   background: rgba(167, 139, 250, 0.14);
+}
+
+/* 下载选择器：文件夹模式下文件行不可选 */
+.filepicker-body .sftp-row.static {
+  cursor: default;
+}
+
+/* 下载选择器：已勾选文件的勾选标记 */
+.pick-check {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--accent-ai);
 }
 
 .filepicker-foot {

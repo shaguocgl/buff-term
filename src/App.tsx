@@ -121,6 +121,8 @@ interface FileTab {
   /** 远端文件绝对路径 */
   path: string;
   title: string;
+  /** 新建文件：编辑器以空内容打开，首次保存时才在远端创建 */
+  createNew?: boolean;
 }
 
 /** 中间工作区标签：终端会话或远端文件编辑器 */
@@ -887,19 +889,30 @@ function App() {
     setLoadingHostId(host.id);
   }, [pushTab]);
 
-  // 文件面板点击文件：在中间区打开；同一主机同一路径复用已有标签
-  const handleOpenFile = useCallback((host: Host, path: string) => {
-    const existing = tabsRef.current.find(
-      (t) => t.kind === 'file' && t.host.id === host.id && t.path === path,
-    );
-    if (existing) {
-      setActiveKey(existing.key);
-      return;
-    }
-    const key = ++tabSeq.current;
-    pushTab({ kind: 'file', key, host, path, title: baseName(path) });
-    setActiveKey(key);
-  }, [pushTab]);
+  // 文件面板点击文件：在中间区打开；同一主机同一路径复用已有标签。
+  // createNew=true 表示新建文件（远端尚不存在，保存时才创建）
+  const handleOpenFile = useCallback(
+    (host: Host, path: string, createNew = false) => {
+      const existing = tabsRef.current.find(
+        (t) => t.kind === 'file' && t.host.id === host.id && t.path === path,
+      );
+      if (existing) {
+        setActiveKey(existing.key);
+        return;
+      }
+      const key = ++tabSeq.current;
+      pushTab({
+        kind: 'file',
+        key,
+        host,
+        path,
+        title: baseName(path),
+        createNew,
+      });
+      setActiveKey(key);
+    },
+    [pushTab],
+  );
 
   // 文件编辑器的脏状态上报（引用稳定，避免每次渲染重挂 FileEditor 的监听）
   const handleFileDirtyChange = useCallback((key: number, dirty: boolean) => {
@@ -910,6 +923,18 @@ function App() {
       else delete next[key];
       return next;
     });
+  }, []);
+
+  // 编辑器保存成功：按主机通知对应文件面板刷新该文件所在目录（经 seq 防重复触发）
+  const fileSaveSeq = useRef(0);
+  const [savedFile, setSavedFile] = useState<{
+    hostId: string;
+    path: string;
+    seq: number;
+  } | null>(null);
+  const handleFileSaved = useCallback((hostId: string, path: string) => {
+    fileSaveSeq.current += 1;
+    setSavedFile({ hostId, path, seq: fileSaveSeq.current });
   }, []);
 
   // useCallback + refs 保证引用稳定：避免每次 render 重建导致全局快捷键 effect 反复卸载/挂载
@@ -1664,11 +1689,11 @@ function App() {
                     className="version-github"
                     onClick={handleOpenRepo}
                     title={t('app.openGithubRepo')}
+                    aria-label={t('app.openGithubRepo')}
                   >
                     <span className="version-github-badge">
-                      <GithubIcon size={11} />
+                      <GithubIcon size={12} />
                     </span>
-                    github
                   </button>
                 </div>
               </div>
@@ -1837,10 +1862,12 @@ function App() {
                         host={tab.host}
                         path={tab.path}
                         tabKey={tab.key}
+                        createNew={tab.createNew}
                         theme={theme}
                         sftpOpen={sftpOpen}
                         onToggleSftp={() => applyPanel(sftpOpen ? 'none' : 'sftp')}
                         onDirtyChange={handleFileDirtyChange}
+                        onSaved={(path) => handleFileSaved(tab.host.id, path)}
                         onClose={() => closeTab(tab.key)}
                         onNotify={showToast}
                       />
@@ -1904,8 +1931,13 @@ function App() {
                         ? () => consoleReadersRef.current.get(panelTab.key)?.() ?? null
                         : null
                   }
-                  onOpenFile={(path) => handleOpenFile(host, path)}
+                  onOpenFile={(path, createNew) =>
+                    handleOpenFile(host, path, createNew)
+                  }
                   onOpenTerminalHere={(path) => handleOpenTerminalHere(host, path)}
+                  savedFile={
+                    savedFile && savedFile.hostId === host.id ? savedFile : null
+                  }
                   onNotify={showToast}
                   onClose={closePanel}
                 />
