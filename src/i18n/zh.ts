@@ -735,6 +735,8 @@ export const zh = {
   'app.expandSidebar': '展开侧边栏',
   'app.collapseSidebar': '收起侧边栏',
   'app.langAria': '切换界面语言',
+  'lang.modalTitle': '选择界面语言',
+  'lang.modalDesc': '选择后仍可在设置中随时切换。',
   'app.langCurrentZh': '中',
   'app.langCurrentEn': 'EN',
   'app.switchToEn': '切换到英文界面',

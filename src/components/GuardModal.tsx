@@ -9,7 +9,7 @@ import {
   syncServerGuard,
   uninstallServerGuard,
 } from '../api';
-import { useI18n } from '../i18n';
+import { localeTag, useI18n } from '../i18n';
 import type { GuardHostStatus, GuardSettings, Host } from '../types';
 import { fmtError } from '../utils/errors';
 import Modal from './Modal';
@@ -126,7 +126,7 @@ function modesFromSettings(settings: GuardSettings): Record<string, Mode> {
 
 export default function GuardModal({ onClose }: Props) {
   const { t, lang } = useI18n();
-  const locale = lang === 'en' ? 'en-US' : 'zh-CN';
+  const locale = localeTag(lang);
   const [hosts, setHosts] = useState<Host[]>([]);
   const [settings, setSettings] = useState<GuardSettings>(EMPTY_SETTINGS);
   const [saved, setSaved] = useState<GuardSettings>(EMPTY_SETTINGS);

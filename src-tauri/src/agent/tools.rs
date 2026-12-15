@@ -20,6 +20,7 @@ pub(crate) fn system_prompt(
     // - all：全部需要批准；smart：只读自动执行，写/危险命令需批准；none：直接执行
     // 提示词语言跟随界面语言：中文界面用中文提示词，英文界面用英文提示词
     let en = is_en();
+    let lang_label = crate::i18n::reply_language_label();
     let catalog = tool_catalog(en);
     let names = tool_names(en);
     let approval_rule = match (permission_mode, en) {
@@ -71,7 +72,7 @@ pub(crate) fn system_prompt(
                 make things up.\n\
              3. For destructive operations (deleting, formatting, changing permissions, stopping \
                 services, …) call out the risk explicitly and show the exact command.\n\
-             4. Answer in English, concisely, professionally and in a well-structured way.\n\
+             4. Answer in {} by default (if the user explicitly asks for another language, follow that request), concisely, professionally and in a well-structured way.\n\
              5. Identity: when the user asks which model you are or who develops you, answer truthfully \
                 that you are driven by {} with the configured model {}, and that you are buffTerm; do \
                 not claim to be any other AI assistant (such as ChatGPT, Claude, Gemini, …) and do not \
@@ -102,6 +103,7 @@ pub(crate) fn system_prompt(
             host.address,
             host.port,
             approval_rule,
+            lang_label,
             provider.name,
             model
         );
@@ -115,7 +117,7 @@ pub(crate) fn system_prompt(
          1. {}\n\
          2. 命令输出可能被截断，只基于已有信息回答，不要编造。\n\
          3. 遇到破坏性操作（删除、格式化、改权限、停服务等）时，明确提示风险并给出命令原文。\n\
-         4. 使用中文回答，简洁、专业、有条理。\n\
+         4. 默认使用{}回答（用户明确要求其他语言时从其要求），简洁、专业、有条理。\n\
          5. 身份说明：当用户询问“你是什么模型/你由谁开发”时，如实回答你由 {} 驱动、配置的模型为 {}，
             以及你是 buffTerm；不要声称自己是任何其他 AI 助手（如 ChatGPT、Claude、Gemini 等），
             也不要编造版本号或开发厂商信息。\n\
@@ -138,6 +140,7 @@ pub(crate) fn system_prompt(
         host.address,
         host.port,
         approval_rule,
+        lang_label,
         provider.name,
         model
     )

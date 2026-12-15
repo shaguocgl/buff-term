@@ -774,6 +774,8 @@ export const en: Dict = {
   'app.expandSidebar': 'Expand sidebar',
   'app.collapseSidebar': 'Collapse sidebar',
   'app.langAria': 'Switch UI language',
+  'lang.modalTitle': 'Choose your language',
+  'lang.modalDesc': 'You can change this later in Settings.',
   'app.langCurrentZh': '中',
   'app.langCurrentEn': 'EN',
   'app.switchToEn': '切换到英文界面',

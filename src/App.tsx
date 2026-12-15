@@ -22,7 +22,7 @@ import {
   orderHosts,
   readHostOrder,
 } from './utils/hostOrder';
-import { useI18n } from './i18n';
+import { langShortLabel, useI18n } from './i18n';
 import {
   checkForUpdate,
   deleteHost,
@@ -68,6 +68,7 @@ import McpServiceModal from './components/McpServiceModal';
 import MonitorPanel from './components/MonitorPanel';
 import SftpPanel from './components/SftpPanel';
 import StarPromptModal from './components/StarPromptModal';
+import LanguageChoiceModal from './components/LanguageChoiceModal';
 import TerminalGuardModal from './components/TerminalGuardModal';
 import TerminalView from './components/TerminalView';
 import ToastContainer, { type ToastItem } from './components/Toast';
@@ -206,7 +207,13 @@ function readSavedPanels(): Record<string, PanelKind> {
 }
 
 function App() {
-  const { t, lang, setLang } = useI18n();
+  const { t, lang, needsLanguageChoice } = useI18n();
+  const [langPickerOpen, setLangPickerOpen] = useState(false);
+
+  // 首次启动语言弹窗出现时，关闭可能已被误触打开的语言选择器
+  useEffect(() => {
+    if (needsLanguageChoice) setLangPickerOpen(false);
+  }, [needsLanguageChoice]);
   const [hosts, setHosts] = useState<Host[]>([]);
   const [draggingHostId, setDraggingHostId] = useState<string | null>(null);
   const [dragOverHostId, setDragOverHostId] = useState<string | null>(null);
@@ -1211,11 +1218,11 @@ function App() {
             </button>
             <button
               className="rail-btn lang-toggle"
-              onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')}
-              title={lang === 'zh' ? t('app.switchToEn') : t('app.switchToZh')}
-              aria-label={t('app.langAria')}
+              onClick={() => setLangPickerOpen(true)}
+              title={t('lang.modalTitle')}
+              aria-label={t('lang.modalTitle')}
             >
-              {lang === 'zh' ? t('app.langCurrentZh') : t('app.langCurrentEn')}
+              {langShortLabel(lang)}
             </button>
             <button
               className="rail-btn"
@@ -1417,42 +1424,48 @@ function App() {
             <img className="brand-logo" src={logoUrl} alt="buffTerm" />
           </div>
           <div className="brand-text">
-            <span className="brand-name">buffTerm</span>
-            <span className="brand-sub">{t('app.brandSub')}</span>
+            <div className="brand-row">
+              <span className="brand-name">buffTerm</span>
+              <div className="brand-actions">
+                <button
+                  className="theme-toggle"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setTheme((t) => (t === 'dark' ? 'light' : 'dark'));
+                  }}
+                  title={theme === 'dark' ? t('app.themeLight') : t('app.themeDark')}
+                  aria-label={theme === 'dark' ? t('app.themeLight') : t('app.themeDark')}
+                >
+                  {theme === 'dark' ? <SunIcon size={16} /> : <MoonIcon size={16} />}
+                </button>
+                <button
+                  className="theme-toggle lang-toggle"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setLangPickerOpen(true);
+                  }}
+                  title={t('lang.modalTitle')}
+                  aria-label={t('lang.modalTitle')}
+                >
+                  {langShortLabel(lang)}
+                </button>
+                <button
+                  className="sidebar-toggle"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setCollapsed(true);
+                  }}
+                  title={t('app.collapseSidebar')}
+                  aria-label={t('app.collapseSidebar')}
+                >
+                  <PanelLeftCloseIcon size={16} />
+                </button>
+              </div>
+            </div>
+            <span className="brand-sub" title={t('app.brandSub')}>
+              {t('app.brandSub')}
+            </span>
           </div>
-          <button
-            className="theme-toggle"
-            onClick={(e) => {
-              e.stopPropagation();
-              setTheme((t) => (t === 'dark' ? 'light' : 'dark'));
-            }}
-            title={theme === 'dark' ? t('app.themeLight') : t('app.themeDark')}
-            aria-label={theme === 'dark' ? t('app.themeLight') : t('app.themeDark')}
-          >
-            {theme === 'dark' ? <SunIcon size={16} /> : <MoonIcon size={16} />}
-          </button>
-          <button
-            className="theme-toggle lang-toggle"
-            onClick={(e) => {
-              e.stopPropagation();
-              setLang(lang === 'zh' ? 'en' : 'zh');
-            }}
-            title={lang === 'zh' ? t('app.switchToEn') : t('app.switchToZh')}
-            aria-label={t('app.langAria')}
-          >
-            {lang === 'zh' ? t('app.langCurrentZh') : t('app.langCurrentEn')}
-          </button>
-          <button
-            className="sidebar-toggle"
-            onClick={(e) => {
-              e.stopPropagation();
-              setCollapsed(true);
-            }}
-            title={t('app.collapseSidebar')}
-            aria-label={t('app.collapseSidebar')}
-          >
-            <PanelLeftCloseIcon size={16} />
-          </button>
         </div>
 
         <div className="sidebar-actions">
@@ -1682,8 +1695,11 @@ function App() {
                   </span>
                 </button>
                 <div className="version-meta">
-                  <span className="version-current">
-                    {t('app.currentVersion', { version: appVersion ?? '—' })}
+                  <span
+                    className="version-current"
+                    title={t('app.currentVersion', { version: appVersion ?? '—' })}
+                  >
+                    {appVersion ? `v${appVersion}` : '—'}
                   </span>
                   <button
                     className="version-github"
@@ -2157,6 +2173,11 @@ function App() {
           }}
           onCancel={() => setPendingCloseKey(null)}
         />
+      )}
+
+      {needsLanguageChoice && <LanguageChoiceModal />}
+      {langPickerOpen && !needsLanguageChoice && (
+        <LanguageChoiceModal onClose={() => setLangPickerOpen(false)} />
       )}
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />

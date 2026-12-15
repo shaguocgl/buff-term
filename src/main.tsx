@@ -1,7 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
-import { I18nProvider, LANG_STORAGE_KEY } from "./i18n";
+import { I18nProvider, LANG_STORAGE_KEY, normalizeLang } from "./i18n";
 import { IS_MAC } from "./utils/platform";
 
 if (IS_MAC) {
@@ -17,12 +17,11 @@ try {
   /* ignore storage errors */
 }
 
-// 同理应用已保存的语言标记：英文界面依赖 :lang(en) 调整部分控件宽度，
-// 提前设置可避免首帧按中文宽度排版后跳变
+// 同理应用语言标记：英文是默认界面，提前设置 lang/dir 避免首帧排版方向跳变
 try {
-  if (localStorage.getItem(LANG_STORAGE_KEY) === "en") {
-    document.documentElement.lang = "en";
-  }
+  const saved = normalizeLang(localStorage.getItem(LANG_STORAGE_KEY));
+  document.documentElement.lang = saved ?? "en";
+  document.documentElement.dir = saved === "ar" ? "rtl" : "ltr";
 } catch {
   /* ignore storage errors */
 }
@@ -39,7 +38,7 @@ class AppErrorBoundary extends React.Component<
 
   render() {
     if (!this.state.error) return this.props.children;
-    const en = document.documentElement.lang === "en";
+    const en = !/^zh/i.test(document.documentElement.lang || "");
     return (
       <div
         style={{

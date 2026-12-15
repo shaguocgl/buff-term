@@ -131,11 +131,11 @@ button {
   display: flex;
   align-items: center;
   gap: 11px;
-  padding: 16px 16px 14px;
+  padding: 10px 14px 10px 16px;
 }
 
 .platform-mac .brand {
-  padding: 54px 16px 12px 18px;
+  padding: 54px 14px 10px 18px;
 }
 
 .theme-toggle,
@@ -156,7 +156,11 @@ button {
     border-color 0.15s;
 }
 
-.theme-toggle {
+.brand-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
   margin-left: auto;
 }
 
@@ -401,6 +405,7 @@ button {
 .brand-mark {
   width: 36px;
   height: 36px;
+  flex: none;
   border-radius: 10px;
   display: grid;
   place-items: center;
@@ -420,8 +425,18 @@ button {
 .brand-text {
   display: flex;
   flex-direction: column;
+  gap: 1px;
+  flex: 1;
   line-height: 1.25;
-  /* 允许收缩：副标题过长时按省略号截断，而不是换行撑高标题区 / 顶掉右侧按钮 */
+  /* 允许收缩：副标题过长时按省略号截断，而不是换行撑高标题区 */
+  min-width: 0;
+}
+
+/* 标题行：品牌名与图标按钮同行，副标题独占下方整行宽度 */
+.brand-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -7346,4 +7361,71 @@ button.sftp-chevron:hover {
   color: var(--accent);
   background: rgba(109, 141, 255, 0.14);
   border-color: rgba(109, 141, 255, 0.4);
+}
+
+
+.language-choice-overlay {
+  z-index: 200;
+}
+
+.language-choice-modal {
+  position: relative;
+  width: 520px;
+  padding: 30px 30px 26px;
+  text-align: center;
+}
+
+.language-choice-modal h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 650;
+}
+
+.language-choice-modal p {
+  margin: 8px 0 22px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.language-choice-grid {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+.language-choice-option {
+  flex: 0 0 calc((100% - 20px) / 3);
+  min-width: 0;
+  padding: 11px 8px;
+  font-size: 13.5px;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+.language-choice-option.active {
+  border-color: var(--accent, #6d8dff);
+  box-shadow: 0 0 0 1px var(--accent, #6d8dff);
+}
+
+.language-choice-close {
+  position: absolute;
+  top: 14px;
+  inset-inline-end: 14px;
+}
+
+.language-choice-logo {
+  display: block;
+  width: 64px;
+  height: 64px;
+  margin: 0 auto 14px;
+  border-radius: 16px;
+  box-shadow: 0 0 0 1px var(--border), 0 8px 20px rgba(0, 0, 0, 0.25);
+}
+
+.language-choice-confirm {
+  width: 100%;
+  margin-top: 16px;
+  padding: 12px 16px;
+  font-size: 14px;
 }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { clearAuditLogs, listAuditLogs } from '../api';
-import { useI18n, type DictKey } from '../i18n';
+import { localeTag, useI18n, type DictKey } from '../i18n';
 import type { AuditLog } from '../types';
 import { fmtError } from '../utils/errors';
 import ConfirmModal from './ConfirmModal';
@@ -62,7 +62,7 @@ function formatDuration(ms: number | null) {
 
 export default function AuditLogModal({ onClose, showToast }: Props) {
   const { t, lang } = useI18n();
-  const locale = lang === 'en' ? 'en-US' : 'zh-CN';
+  const locale = localeTag(lang);
   /** 取标签文案：未知值原样展示（后端可能新增来源 / 状态） */
   const labelOf = (map: Record<string, DictKey>, key: string) =>
     map[key] ? t(map[key]) : key;

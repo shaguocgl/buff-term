@@ -157,7 +157,7 @@ pub async fn monitor_host_info(
     // 远端脚本通过 GEO_LANG 决定 ip-api 返回的国家/城市语言（与界面语言一致）
     let script = format!(
         "GEO_LANG={}\n{}",
-        crate::i18n::t("zh-CN", "en"),
+        crate::i18n::geo_api_lang(),
         HOST_INFO_SCRIPT
     );
     let out = russh
@@ -191,7 +191,7 @@ async fn geo_lookup(address: &str) -> Option<(String, String)> {
     let url = format!(
         "http://ip-api.com/json/{}?fields=status,country,city,query&lang={}",
         address,
-        crate::i18n::t("zh-CN", "en")
+        crate::i18n::geo_api_lang()
     );
     let client = reqwest::Client::builder()
         // 归属地服务不可达时快速失败，不让 command 挂起

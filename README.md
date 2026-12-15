@@ -4,177 +4,179 @@
 
 # buffTerm
 
-**简体中文** | [English](README.en.md)
+**English** | [简体中文](README.zh-CN.md)
 
-> 面向 AI 的 SSH 工具与 MCP 服务器
->
 > An AI-first SSH tool and MCP server
+>
+> Manage servers through natural language, locally — powered by a self-built agent orchestration layer.
 
 ![License](https://img.shields.io/badge/license-MIT-blue.svg)
 ![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey.svg)
 ![Rust](https://img.shields.io/badge/Rust-1.97-orange.svg)
 ![React](https://img.shields.io/badge/React-19-blue.svg)
-![Agent](https://img.shields.io/badge/Agent-自研编排%20%7C%20无框架依赖-8b5cf6.svg)
-[![Website](https://img.shields.io/badge/官网-buffterm.com-22d3ee.svg)](https://buffterm.com/)
-[![buffTerm MCP server 评分](https://glama.ai/mcp/servers/shaguocgl/buff-term/badges/score.svg)](https://glama.ai/mcp/servers/shaguocgl/buff-term)
+![Agent](https://img.shields.io/badge/Agent-self--built%20orchestration%20%7C%20no%20framework-8b5cf6.svg)
+[![Website](https://img.shields.io/badge/website-buffterm.com-22d3ee.svg)](https://buffterm.com/)
+[![buffTerm MCP server – score on Glama](https://glama.ai/mcp/servers/shaguocgl/buff-term/badges/score.svg)](https://glama.ai/mcp/servers/shaguocgl/buff-term)
 
-buffTerm 是一款**面向 AI 的 SSH 工具与 MCP 服务器**，内置**自研 AI Agent 编排层**，接入任意 OpenAI 兼容协议的大模型（如 DeepSeek、Qwen、Kimi 等），用自然语言就能查询状态、排查问题、安装程序、开展运维工作。
+buffTerm is an **AI-first SSH tool and MCP server**. It ships a **self-built AI agent orchestration layer** that works with any OpenAI-compatible model (DeepSeek, Qwen, Kimi, …), so you can inspect state, troubleshoot issues, install software and run operations in natural language.
 
-并支持将多个主机同时暴露为 MCP 服务，提供给其他 AI 工具调用，安全级别由你把关。高危命令拦截、AI 操作审批与审计全程兜底；**配置、凭据与审计数据只存本机**，AI 对话、巡检与值守内容会发送到你配置的模型平台。
+It also exposes multiple hosts as an MCP server for other AI tools to call, with security levels under your control. Dangerous-command blocking, AI operation approval and auditing cover you end to end; **config, credentials and audit data stay on your machine**, while AI conversations, inspection and guard content are sent to the model platform you configure.
 
-> 🤖 **Agent 编排层完全自研**：核心工具调用循环（SSE 流式解析 → 工具执行 → 结果回填）由本项目手写实现，**不依赖 LangChain / OpenAI Agents SDK / Vercel AI SDK 等框架**——审批拦截、安全策略、审计留痕全部自己掌控。
+The interface ships in **11 languages** — English, 简体中文, 繁體中文, 日本語, 한국어, Deutsch, Français, Italiano, Português, Русский and العربية (right-to-left). On first launch a picker lets you choose your language (the UI starts in English until you confirm), and you can switch anytime from the sidebar; AI replies, inspection reports and remediation summaries follow the interface language.
+
+> 🤖 **The agent orchestration layer is entirely self-built**: the core tool-calling loop (SSE streaming parse → tool execution → result backfill) is hand-written in this project and **does not depend on LangChain / OpenAI Agents SDK / Vercel AI SDK or similar frameworks** — approval interception, security policy and audit trails are all under our own control.
+
 <p align="center">
-  <img src="images/ai-agent.webp" alt="AI Agent 会话与终端" width="100%" />
+  <img src="images/ai-agent.webp" alt="AI Agent chat and terminal" width="100%" />
 </p>
 <p align="center">
   <a href="https://buffterm.com">
-    <img src="images/desc.webp" alt="buffTerm 功能介绍（点击访问官网）" width="100%" />
+    <img src="images/desc.webp" alt="buffTerm feature overview (click to visit the website)" width="100%" />
   </a>
 </p>
 
 
-## 📥 下载
+## 📥 Download
 
-请前往 [GitHub Releases](https://github.com/shaguocgl/buff-term/releases) 下载最新安装包：
+Grab the latest installer from [GitHub Releases](https://github.com/shaguocgl/buff-term/releases):
 
-- macOS：下载 `.dmg`（Universal，同时支持 Apple Silicon 与 Intel）
-- Windows：下载 `.exe`
+- macOS: download the `.dmg` (Universal — Apple Silicon and Intel)
+- Windows: download the `.exe`
 
-### 首次安装说明
+### First launch notes
 
-安装包暂未做代码签名与 Apple 公证，首次打开时的系统拦截提示属预期行为，不代表文件被篡改：
+Installers are not code-signed or Apple-notarized yet, so the system warning on first launch is expected and does not mean the file has been tampered with:
 
-- **Windows**：SmartScreen 弹窗选择「更多信息」→「仍要运行」。
-- **macOS**：右键应用图标 →「打开」→「打开」；若提示「已损坏」，执行 `xattr -d com.apple.quarantine /Applications/buffTerm.app` 后重新打开。
+- **Windows**: in the SmartScreen dialog choose "More info" → "Run anyway".
+- **macOS**: right-click the app → "Open" → "Open"; if it reports the app is damaged, run `xattr -d com.apple.quarantine /Applications/buffTerm.app` and reopen it.
 
-凭据以 AES-256-GCM 加密存本机 SQLite，主密钥存系统钥匙串；未签名开发版首次访问钥匙串时可能弹一次系统授权提示，属 macOS 正常行为。签名与公证的接入方案见 [安装包签名与首次安装说明](docs/安装包签名与首次安装说明.md)。
+Credentials are encrypted with AES-256-GCM and stored in a local SQLite database, while the master key lives in the system keychain. An unsigned development build may trigger a single keychain authorization prompt on first access — this is normal macOS behavior. See [code signing and first launch notes](docs/安装包签名与首次安装说明.md) for the signing setup.
 
-## ✨ 功能特性
+## ✨ Features
 
 ### AI Agent
 
-- **自研 Agent 编排层**：SSE 流式解析、工具调用循环、审批与审计均为手写实现，无框架依赖
-- **russh 协议级执行**：AI 工具调用走统一 SSH 连接池（连接复用、通道并发、known_hosts 校验）
-- 多平台配置：DeepSeek / OpenAI / 通义千问 / Kimi / Ollama，单厂商可配多模型
-- 工具调用：`exec_command`、`read_file`、`list_dir`、`resource_usage`、`query_history`（历史指标趋势，支持分钟 / 小时 / 天三档聚合粒度，AI 按分析目的自选）、`update_task_plan`（本地任务台账，免审批）
-- 发送上下文按模型窗口做预算：旧轮次自动压缩摘要，任务台账始终保留
-- 每台主机独立会话历史，可随时中断 / 清空
+- **Self-built agent orchestration layer**: SSE streaming parse, tool-calling loop, approval and auditing are all hand-written with no framework dependency
+- **Protocol-level execution via russh**: AI tool calls share the unified SSH connection pool (connection reuse, channel concurrency, known_hosts verification)
+- Multi-platform configuration: DeepSeek / OpenAI / Qwen / Kimi / Ollama, with multiple models per provider
+- Tools: `exec_command`, `read_file`, `list_dir`, `resource_usage`, `query_history` (historical metric trends with minute / hour / day aggregation, chosen by the AI for the analysis at hand), `update_task_plan` (local task plan, no approval needed)
+- Outgoing context is budgeted against the model window: older rounds are compressed into summaries while the task plan is always kept
+- Independent conversation history per host, interruptible and clearable at any time
+- **Output follows the interface language**: chat replies, inspection reports and remediation summaries default to the current UI language; if you explicitly ask for another language, the AI follows your request
 
-### MCP 服务
+### MCP service
 
-- **buffTerm 作为 MCP 服务器**：基于 Streamable HTTP + JSON-RPC + token 认证，把勾选的服务器能力开放给 Codex、Claude Desktop 等外部 AI 工具
-- **文件传输**：`upload_file(local_path, remote_path, overwrite?)` 上传本地文件，`download_file(remote_path, local_path, overwrite?)` 下载远端文件；均复用 SFTP 原子替换，默认拒绝覆盖已存在文件，单文件上限 2 GiB，支持 MCP 取消。只读模式拒绝，管控模式每次确认，敏感本地路径/目录与远端敏感符号链接拒绝
-- 三种权限模式：只读（仅安全只读命令，其余与敏感路径拒绝）/ 管控（非安全只读、敏感路径或自定义规则需确认）/ 全部放行
-- 启动后自动生成外部 AI 的 MCP 配置 JSON，支持 token 轮换与吊销
+- **buffTerm as an MCP server**: Streamable HTTP + JSON-RPC + token authentication, exposing the servers you select to external AI tools such as Codex and Claude Desktop
+- **File transfer**: `upload_file(local_path, remote_path, overwrite?)` uploads a local file and `download_file(remote_path, local_path, overwrite?)` downloads a remote file, both with atomic SFTP replacement. Existing files are protected unless `overwrite=true`, each file is limited to 2 GiB, and MCP cancellation is supported. Read-only mode rejects transfers, guarded mode confirms each one, and sensitive local paths/directories and remote sensitive symlinks are rejected
+- Three permission modes: read-only (only proven safe read-only commands; other commands and sensitive paths are rejected) / guarded (non-safe commands, sensitive paths or custom rules need confirmation) / allow all
+- Generates the external AI's MCP configuration JSON on start, with token rotation and revocation
 
-### SSH 与 SFTP
+### SSH and SFTP
 
-- **协议级 SSH**：交互终端、AI、MCP、监控、巡检与 SFTP 全部基于 `russh` / `russh-sftp`，不调用系统 `ssh` / `sftp` 命令
-- **多种认证方式**：支持密码、keyboard-interactive 回退、普通/加密私钥、Unix ssh-agent；RSA 自动协商 SHA-2 签名
-- **严格主机指纹校验**：首次连接展示 SHA-256 指纹并等待确认，已记录指纹变化时直接拒绝并显示新旧指纹
-- **并发连接复用**：AI、MCP、监控、巡检和 SFTP 按主机复用 SSH 连接，通道级并发，空闲连接自动回收
-- **结构化 SFTP**：目录浏览、上传、下载、重命名、删除、建目录、覆盖确认、进度与取消；支持符号链接和含空格文件名
-- **批量上传**：文件选择支持多选，最多 3 个并发传输（每条独立进度与取消，可一键全部取消）；冲突文件汇总为一次覆盖确认，可选择「全部覆盖」或「跳过冲突项」仅上传其余文件
-- **文件夹上传**：选择本地目录后按层级创建远端目录并批量上传；目录级一次确认（合并覆盖 / 敏感路径 / 跳过不支持或敏感条目），整目录共享进度与取消，单文件失败不中断；上传树中解析到敏感路径的符号链接一律拒绝
-- **内置文件编辑器**：文件面板行内悬浮按钮（或双击文件行）即可在中间区以标签页打开文件（CodeMirror 6，按扩展名高亮），支持编辑与 Ctrl/Cmd+S 保存；保存采用「同目录临时文件 + rename」原子替换并沿用原权限，写入前校验 mtime 避免冲掉他人改动；符号链接写入落到真实目标而不替换链接；单文件 2 MiB 上限并对二进制 / 非 UTF-8 文件直接拒绝；`~/.ssh`、`/etc/sudoers`、`/etc/shadow`、cron、systemd、登录 shell 启动脚本等敏感路径需二次确认，每次保存写入操作审计
+- **Protocol-level SSH**: the interactive terminal, AI, MCP, monitoring, inspection and SFTP all run on `russh` / `russh-sftp` — the system `ssh` / `sftp` commands are never invoked
+- **Multiple authentication methods**: password, keyboard-interactive fallback, plain and encrypted private keys, Unix ssh-agent; RSA negotiates SHA-2 signatures automatically
+- **Strict host key verification**: the first connection shows the SHA-256 fingerprint and waits for confirmation; a changed fingerprint is rejected outright and both the old and new fingerprints are shown
+- **Connection reuse**: AI, MCP, monitoring, inspection and SFTP reuse one SSH connection per host with channel-level concurrency; idle connections are reclaimed automatically
+- **Structured SFTP**: directory browsing, upload, download, rename, delete, mkdir, overwrite confirmation, progress and cancel; symlinks and file names with spaces are supported
+- **Batch upload**: multi-select files, up to 3 concurrent transfers (each with its own progress and cancel, plus cancel-all); conflicting files are summarized into a single overwrite confirmation where you can choose "Overwrite all" or "Skip conflicting files" and upload only the rest
+- **Folder upload**: pick a local directory, recreate its tree on the remote and upload every file behind one directory-level confirmation (merge/overwrite, sensitive paths, skipped unsupported or sensitive entries); the whole folder shares one progress bar and cancel action, and a single file failure does not abort the batch; symlinks inside the uploaded tree that resolve to sensitive paths are always rejected
+- **Built-in file editor**: open a file as a tab in the center area via the inline hover button (or by double-clicking the row) — CodeMirror 6 with extension-based highlighting, editing and Ctrl/Cmd+S saving; saves use "temp file in the same directory + rename" for atomic replacement while preserving permissions, and validate mtime first so nobody else's changes are silently overwritten; symlink writes land on the real target without replacing the link; single files are capped at 2 MiB and binary / non-UTF-8 files are rejected; sensitive paths such as `~/.ssh`, `/etc/sudoers`, `/etc/shadow`, cron, systemd and login shell startup scripts require a second confirmation, and every save is written to the audit log
 
-### 终端防护
+### Terminal guard
 
-- **回车前拦截高危命令**：基于终端实际命令行判定（覆盖 Tab 补全 / 方向键历史 / 编辑键），命中规则弹窗确认后才执行
-- **预置 + 自定义危险规则**：覆盖 `rm -rf`、`mkfs`、`dd if=`、`systemctl stop`、`drop table`、`curl | sh` 等，可删改、可一键恢复
-- 全屏应用（vim / htop 等）内自动透传，不误判编辑内容；每次拦截写入审计日志
+- **Blocks dangerous commands before Enter**: decisions are based on the terminal's real command line (covering Tab completion / arrow-key history / editing keys), and matching commands only run after a confirmation dialog
+- **Built-in and custom rules**: covers `rm -rf`, `mkfs`, `dd if=`, `systemctl stop`, `drop table`, `curl | sh` and more; rules can be removed, added and restored in one click
+- Full-screen apps (vim / htop, …) pass through untouched so edits are never misjudged; every block is written to the audit log
 
-### 安全体系
+### Security model
 
-- 三级安全级别：全部审核 / 智能审核（只有可证明安全的简单只读命令自动执行，其余命令、解释器、脚本、管道与敏感路径都需要批准）/ 全部放行
-- 凭据加密：SSH 密码 / 私钥口令、AI API Key、MCP token、SMTP 密码统一 AES-256-GCM 加密存本机，主密钥存系统钥匙串；私钥口令仅用于本地解密私钥
-- 操作审计：记录 AI Agent、终端防护、MCP 服务、修复执行与文件编辑的时间、主机、来源、命令、审批方式与结果摘要
-- 输出脱敏：命令输出进入模型前过滤 AK/SK、密钥、口令等敏感信息；私钥与 API Key 通过“敏感路径审批 + 输出脱敏”双重降低进入模型上下文的概率
-- **安全边界说明**：终端危险命令拦截是交互式行级防线（默认关闭），不解析脚本/别名/函数，不能替代最小权限账号；AI 只读/智能审核采用默认拒绝白名单，只有简单只读命令自动执行
-- **数据流向**：AI 对话与巡检内容会发送到你配置的模型平台；更新检查访问 GitHub；监控面板的公网 IP / 归属地查询会访问公共地理服务；配置、凭据与审计数据保存在本机（凭据加密）
-- **日志**：运行日志写入应用日志目录（`buffterm.log`），用于排查问题；如包含敏感环境信息，请按需清理
+- Three security levels: approve all / smart approval (only proven safe simple read-only commands run automatically; other commands, interpreters, scripts, pipes and sensitive paths need approval) / allow all
+- Credential encryption: SSH passwords and key passphrases, AI API keys, MCP tokens and SMTP passwords are all encrypted with AES-256-GCM locally, with the master key in the system keychain; key passphrases are only used to decrypt the private key locally
+- Audit log: records time, host, source, command, approval method and result summary for AI Agent, terminal guard, MCP service, remediation and file editing
+- Output sanitization: AK/SK, keys, passwords and other secrets are filtered out of command output before it reaches the model; sensitive-path approval plus output redaction reduce the chance of private keys and API keys entering the model context
+- **Security boundary**: the terminal guard is a line-level, opt-in UX safeguard (off by default); it does not parse scripts, aliases or functions and is not a substitute for a least-privilege account. AI read-only/smart approval uses a default-deny allowlist: only simple read-only commands run automatically
+- **Data flows**: AI conversations and inspection results go to the model platform you configure; update checks contact GitHub; the monitor's public-IP/geolocation lookup contacts public geo services; configuration, credentials and audit data stay local (credentials encrypted)
+- **Logs**: runtime logs are written to the app log directory (`buffterm.log`) for troubleshooting; review or clean them if they contain sensitive environment details
 
-### 监控、巡检、智能值守与通知
+### Monitoring, inspection, smart guard and notifications
 
-- 监控面板：CPU / 内存 / 磁盘仪表盘 + 负载 + TOP 进程，自动刷新；终端会话连接后即后台采集（复用会话连接，面板打开 5 秒 / 后台静默 30 秒，保留最近 30 分钟），面板打开即可看到连接以来的趋势，多主机切换不丢数据
-- AI 巡检：手动发起，采集只读基线数据生成 Markdown 报告（中文 / 英文随界面语言），含木马 / 挖矿风险检测
-- **智能值守（实时守护）**：应对服务器突发状态，按主机选择两种模式——
-  - **客户端值守**：buffTerm 在线时每 5 秒只读采样，本地阈值判定（CPU / 内存 / 磁盘 / inode / 每核负载 / 连接数 / SSH 暴力破解 / OOM / systemd 失败单元 / 进程与端口存活），越界后自动采集现场快照、触发一次 AI 快诊并推送；关窗隐藏到托盘、阻止系统睡眠，防止值守中断
-  - **服务器值守**：在服务器安装 systemd 常驻守护，桌面离线也生效；事件由服务器直接推送到已配置的通知渠道，同时写入事件日志，buffTerm 上线后自动拉取并补做 AI 复盘（也可手动「立即同步」），服务器上不保存模型 API Key
-- 一键整改：AI 结合巡检报告生成整改步骤，确认后自动执行，支持步骤编辑与失败重试
-- 通知分发：邮件（SMTP）与群机器人（钉钉 / 企业微信 / 飞书 / Slack / Discord / Google Chat / Microsoft Teams / 通用 JSON），两类通道分页配置，支持钉钉与飞书加签，内置通道强制 HTTPS
-- **TODO · AI 主动防护**：当前智能值守完成「发现异常 → AI 研判 → 分级通知」；下一步将让 AI 在授权边界内主动处置（隔离进程、重启服务、限流等），动作仍走审批与审计闭环，真正解决「人不在场怎么办」。
+- Monitoring panel: CPU / memory / disk gauges plus load and TOP processes, refreshed automatically; background collection starts as soon as a terminal session connects (reusing the session connection — 5s while the panel is open, 30s silently in the background, keeping the last 30 minutes), so opening the panel shows the trend since you connected and switching hosts never loses data
+- AI inspection: user-triggered; collects read-only baseline data and produces a Markdown report in your interface language, including malware / cryptomining risk detection
+- **Smart guard (real-time)**: designed for sudden server incidents, with two per-host modes —
+  - **Client guard**: while buffTerm is running it samples read-only metrics every 5 seconds and evaluates thresholds locally (CPU / memory / disk / inode / load per core / connections / SSH brute force / OOM / failed systemd units / process and port liveness). On a breach it captures a snapshot, runs one AI quick assessment and pushes the result. Closing the window hides to tray and blocks system sleep so guarding continues.
+  - **Server guard**: installs a resident systemd service on the server, so it keeps working while your desktop is offline. Events are pushed straight to the configured channels and appended to an event log; once buffTerm is back online it pulls the events and completes the AI review automatically (or via "Sync now"). The model API key is never stored on the server.
+- One-click remediation: the AI turns the inspection report into remediation steps that run automatically once confirmed, with step editing and failure retry
+- Notifications: email (SMTP) plus group bots (DingTalk / WeCom / Feishu / Slack / Discord / Google Chat / Microsoft Teams / generic JSON), configured on separate tabs; DingTalk and Feishu signing supported, and built-in channels require HTTPS
+- **TODO · proactive AI protection**: the smart guard currently completes "detect → AI assessment → graded notification". The next step is letting the AI act within authorized boundaries (isolate processes, restart services, rate-limit, etc.), still gated by approval and auditing — solving what to do when nobody is around.
 
-## 🧱 技术栈
+## 🧱 Tech stack
 
-| 层次 | 技术 |
+| Layer | Technology |
 | --- | --- |
-| 桌面框架 | Tauri 2（Rust 后端） |
-| 前端 | React 19 + TypeScript + xterm.js + CodeMirror 6 + Vite |
-| 交互终端 / SFTP / AI / MCP / 监控 | russh + russh-sftp（协议级 SSH，全部能力走同一套连接实现） |
-| 存储 | SQLite（rusqlite）存配置 / 审计 / 加密凭据 + 系统钥匙串（keyring）存主密钥 |
-| AI 接入 | OpenAI 兼容协议，SSE 流式解析，自研工具调用循环 |
-| MCP 服务 | 自研 Streamable HTTP + JSON-RPC 服务器（tiny_http） |
+| Desktop framework | Tauri 2 (Rust backend) |
+| Frontend | React 19 + TypeScript + xterm.js + CodeMirror 6 + Vite |
+| Interactive terminal / SFTP / AI / MCP / monitoring | russh + russh-sftp (protocol-level SSH — every capability shares one connection implementation) |
+| Storage | SQLite (rusqlite) for config / audit / encrypted credentials + system keychain (keyring) for the master key |
+| AI integration | OpenAI-compatible protocol, SSE streaming parse, self-built tool-calling loop |
+| MCP service | Self-built Streamable HTTP + JSON-RPC server (tiny_http) |
 
-## 🏗 架构
+## 🏗 Architecture
 
 ```mermaid
 flowchart LR
-  UI["React + xterm.js<br/>终端 + 聊天面板"] -->|Commands / Channel / Events| BE["Rust 后端 (Tauri)"]
+  UI["React + xterm.js<br/>terminal + chat panel"] -->|Commands / Channel / Events| BE["Rust backend (Tauri)"]
   BE --> SM["Session Manager"]
   BE --> AG["AI Agent Runtime"]
-  BE --> MCP["对外 MCP 服务<br/>Streamable HTTP + token"]
-  MCP --> MCPTOOL["工具层<br/>list_hosts / exec / 读文件 / 列目录 / 资源查询"]
-  SM --> SSH["交互会话<br/>russh shell channel + 二进制 Channel 输出"]
-  AG --> TOOL["工具层<br/>exec / 读文件 / 列目录 / 资源查询 / 历史趋势"]
-  TOOL --> RSH["russh 连接池<br/>协议级执行 / 连接复用 / 通道并发"]
-  BE --> SFTP["SFTP<br/>结构化目录 + 分块传输"]
+  BE --> MCP["MCP service<br/>Streamable HTTP + token"]
+  MCP --> MCPTOOL["Tool layer<br/>list_hosts / exec / read_file / list_dir / resource_usage"]
+  SM --> SSH["Interactive session<br/>russh shell channel + binary Channel output"]
+  AG --> TOOL["Tool layer<br/>exec / read_file / list_dir / resource_usage / query_history"]
+  TOOL --> RSH["russh connection pool<br/>protocol-level exec / reuse / channel concurrency"]
+  BE --> SFTP["SFTP<br/>structured directory + chunked transfer"]
   SFTP --> RSH
-  BE --> INSP["AI 巡检<br/>只读命令 + 报告归档"]
+  BE --> INSP["AI inspection<br/>read-only commands + report archive"]
   INSP --> RSH
   INSP --> PROV
-  AG --> PROV["模型适配层<br/>OpenAI 兼容协议"]
+  AG --> PROV["Model adapter<br/>OpenAI-compatible protocol"]
   PROV --> DS["DeepSeek"]
-  PROV --> QW["通义 / Kimi / OpenAI"]
-  PROV --> OLL["本地 Ollama"]
-  BE --> DB[("SQLite<br/>配置 / 规则 / 审计 / 加密凭据 / 历史指标")]
-  BE --> KC[("系统钥匙串<br/>主密钥")]
-  BE --> MON["监控采集<br/>russh 连接池"]
+  PROV --> QW["Qwen / Kimi / OpenAI"]
+  PROV --> OLL["Local Ollama"]
+  BE --> DB[("SQLite<br/>config / rules / audit / encrypted credentials / metrics")]
+  BE --> KC[("System keychain<br/>master key")]
+  BE --> MON["Monitoring collection<br/>russh connection pool"]
 ```
 
-## 🚀 快速开始
+## 🚀 Getting started
 
-### 环境要求
+### Requirements
 
 - Node.js 20+
-- Rust stable（1.97+）
-- macOS 需要 Xcode Command Line Tools；Windows 需要 WebView2（一般已内置）
+- Rust stable (1.97+)
+- macOS needs Xcode Command Line Tools; Windows needs WebView2 (usually preinstalled)
 
-### 开发运行
+### Development
 
 ```bash
 npm install
 npm run tauri dev
 ```
 
-### 验证
+### Verification
 
 ```bash
-npm test          # Vitest 前端单元测试
-npm run build     # TypeScript + Vite
+npm run build
 cd src-tauri
 cargo check
-cargo test        # Rust 单元/回归测试
-cargo clippy
+cargo test
 ```
 
-### 打包
+### Packaging
 
 ```bash
 npm run tauri build
 ```
 
-常用安装包快捷命令：
+Handy shortcuts for common bundles:
 
 ```bash
 # macOS DMG
@@ -184,59 +186,61 @@ npm run build:mac
 npm run build:win
 ```
 
-产物位置：
+Where the artifacts land:
 
 ```text
 src-tauri/target/release/bundle/dmg/
 src-tauri/target/release/bundle/nsis/
 ```
 
-> DMG 需要在 macOS 上构建，EXE 建议在 Windows 上构建；打包前会先执行前端构建与 Rust 编译。未配置代码签名时仍可打包，但系统可能显示安全提示。
+> The DMG must be built on macOS and the EXE is best built on Windows; packaging runs the frontend build and the Rust compile first. Packaging works without code signing, but the OS may show a security warning.
 
-## 📚 文档
+## 📚 Documentation
 
-- [凭据存储加密设计](docs/密码存储加密设计.md)：凭据 AES-256-GCM 加密与主密钥管理
-- [自研 AI Agent 与权限设计](docs/自研AI-Agent与权限设计.md)：Agent 运行时、审批与安全级别、AI 配置
-- [对外 MCP 服务设计](docs/对外MCP服务设计.md)：Streamable HTTP 服务、权限模式与接入
-- [AI 巡检整改功能设计](docs/AI巡检整改功能设计.md)：巡检、一键整改与通知（邮件）
-- [终端危险命令拦截设计](docs/终端危险命令拦截设计.md)：前端权威命令行 + 后端判定的拦截实现
-- [安装包签名与首次安装说明](docs/安装包签名与首次安装说明.md)：签名路线与资格、CI 接入点、首次安装放行步骤
+> Design docs are currently written in Chinese.
 
-## 📁 项目结构
+- [Credential storage encryption](docs/密码存储加密设计.md): AES-256-GCM credential encryption and master key management
+- [Self-built AI Agent and permissions](docs/自研AI-Agent与权限设计.md): agent runtime, approval and security levels, AI configuration
+- [MCP service design](docs/对外MCP服务设计.md): Streamable HTTP service, permission modes and integration
+- [AI inspection and remediation design](docs/AI巡检整改功能设计.md): inspection, one-click remediation and notifications (email)
+- [Terminal dangerous-command blocking design](docs/终端危险命令拦截设计.md): frontend-authoritative command line plus backend decision
+- [Installer signing and first launch](docs/安装包签名与首次安装说明.md): signing routes and eligibility, CI integration points, first-launch steps
+
+## 📁 Project structure
 
 ```text
-src/                   前端（React + xterm.js）
-  i18n/                界面多语言（zh / en 字典、Provider、useT hook）
-  components/          聊天面板 / 终端 / 文件编辑器 / 弹窗 / 下拉框等
-  assets/              buffTerm 界面与文档 logo
-src-tauri/src/         Rust 后端
-  i18n.rs              后端多语言（语言状态、Tauri 命令、t()）
-  agent.rs             AI Agent 运行时（流式解析、工具循环、审批、审计）
-  agent/tools.rs       Agent 工具定义与执行（系统提示词、工具 schema、exec/read_file/list_dir/resource_usage/query_history/update_task_plan）
-  agent/trend.rs       历史指标趋势分析（线性回归、分钟/小时/天粒度聚合、趋势文本格式化）
-  safety.rs            安全判定与脱敏（危险命令 / 只读检测 / 输出脱敏）
-  guard.rs             终端危险命令拦截（行缓冲状态机 + 规则判定 + 审批）
-  util.rs              通用工具函数（时间戳 / 截断 / shell 转义 / token）
-  session.rs           SSH 交互会话（二进制 Channel 输出、退出/断线状态）
-  russh.rs             统一连接池（认证、known_hosts、并发通道、exec）
-  hosts.rs             主机配置
-  ai.rs                AI 平台 / 模型 / 审核规则配置
-  credentials.rs       凭据加密（AES-256-GCM）：主机密码 / 私钥口令 / API Key / MCP token / SMTP 密码
-  audit.rs             审计日志查询
-  monitor.rs           资源快照采集（CPU / 内存 / 磁盘 / 负载 / TOP 进程），写入历史指标表供 query_history 分析
-  alert.rs             通知配置与分发（SMTP 邮件 + 8 种群机器人 webhook、加签与响应校验）
-  inspection.rs        AI 只读巡检（含木马 / 挖矿风险采集）、报告生成与通知分发
-  watch.rs             智能值守：客户端实时采样与规则判定、服务器端 systemd 守护与事件回传、AI 快诊与复盘
-  remediation.rs       一键整改（整改步骤生成、执行、重试、审计与邮件通知）
-  mcp.rs               对外 MCP 服务（HTTP + token + 权限模式）
-  sftp.rs              SFTP 文件操作：结构化目录、分块传输与内置编辑器读写（原子写 / 敏感路径 / 审计）
-  update.rs            GitHub Release 版本检查
-  db.rs                SQLite（主机、AI 配置、规则、审计、巡检 / 值守报告与事件、历史指标）
-src-tauri/icons/       桌面应用图标（PNG / ICNS / ICO）
-.github/workflows/     GitHub Actions 自动构建与发布
-docs/                  设计文档（密码加密 / AI Agent 权限 / MCP 服务 / 巡检整改 / 终端拦截 / 安装包签名）
+src/                   Frontend (React + xterm.js)
+  i18n/                UI localization (11 language dictionaries, language picker, provider, useT hook)
+  components/          Chat panel / terminal / file editor / dialogs / selects
+  assets/              buffTerm UI and documentation logo
+src-tauri/src/         Rust backend
+  i18n.rs              Backend localization (language state, Tauri commands, t() with translated catalog)
+  i18n_catalog.rs      Generated backend translations for the nine additional languages
+  agent.rs             AI Agent runtime (streaming parse, tool loop, approval, audit)
+  agent/tools.rs       Agent tool definitions and execution (system prompt, tool schema, exec/read_file/list_dir/resource_usage/query_history/update_task_plan)
+  agent/trend.rs       Historical metric trend analysis (linear regression, minute/hour/day aggregation, trend text formatting)
+  safety.rs            Safety decisions and sanitization (dangerous command / read-only detection / output redaction)
+  guard.rs             Terminal dangerous-command blocking (line-buffer state machine + rule matching + approval)
+  util.rs              Shared utilities (timestamps / truncation / shell escaping / tokens)
+  session.rs           SSH interactive session (binary Channel output, exit/disconnect status)
+  russh.rs             Unified connection pool (auth, known_hosts, concurrent channels, exec)
+  hosts.rs             Host configuration
+  ai.rs                AI platform / model / approval rule configuration
+  credentials.rs       Credential encryption (AES-256-GCM): host passwords / key passphrases / API keys / MCP tokens / SMTP passwords
+  audit.rs             Audit log queries
+  monitor.rs           Resource snapshot collection (CPU / memory / disk / load / TOP processes) written to the metrics table for query_history
+  alert.rs             Notification settings and delivery (SMTP email + 8 group-bot webhooks, signing and response checks)
+  inspection.rs        AI read-only inspection (including malware / cryptomining collection), report generation and notification delivery
+  watch.rs             Smart guard: client-side sampling and rule evaluation, server-side systemd guard with event relay, AI assessment and review
+  remediation.rs       One-click remediation (step generation, execution, retry, audit and email notification)
+  mcp.rs               MCP service (HTTP + token + permission modes)
+  sftp.rs              SFTP operations: structured directory, chunked transfer and built-in editor I/O (atomic write / sensitive paths / audit)
+  update.rs            GitHub Release version check
+  db.rs                SQLite (hosts, AI config, rules, audit, inspection / guard reports and events, metrics)
+src-tauri/icons/       Desktop app icons (PNG / ICNS / ICO)
+.github/workflows/     GitHub Actions build and release
+docs/                  Design documents (credential encryption / AI agent permissions / MCP service / inspection & remediation / terminal blocking / installer signing)
 ```
-
 
 ## 📄 License
 

@@ -49,13 +49,28 @@ import type {
   SftpWriteOutcome,
 } from './types';
 
-/** 界面语言：zh = 简体中文，en = English（同步给后端，供 AI 提示词与后端文案使用） */
-export type AppLanguage = 'zh' | 'en';
+/** 界面语言代码（同步给后端，供 AI 提示词与后端文案使用） */
+export type AppLanguage =
+  | 'en'
+  | 'zh-CN'
+  | 'zh-TW'
+  | 'ja'
+  | 'ko'
+  | 'de'
+  | 'fr'
+  | 'it'
+  | 'pt'
+  | 'ru'
+  | 'ar';
 
 /** 切换后端语言：持久化到设置表，后续提示词与错误文案按该语言生成 */
 export const setAppLanguage = (lang: AppLanguage) =>
   invoke<void>('set_app_language', { lang });
 export const getAppLanguage = () => invoke<AppLanguage>('get_app_language');
+
+/** 读取用户保存过的界面语言；从未选择过时返回 null（首次启动弹窗判定用） */
+export const getSavedAppLanguage = () =>
+  invoke<AppLanguage | null>('get_saved_app_language');
 
 export const listHosts = () => invoke<Host[]>('list_hosts');
 export const createHost = (input: HostInput) => invoke<Host>('create_host', { input });

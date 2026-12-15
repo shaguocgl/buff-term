@@ -8,6 +8,7 @@ mod db;
 mod guard;
 mod hosts;
 mod i18n;
+mod i18n_catalog;
 mod inspection;
 mod mcp;
 mod models;
@@ -170,6 +171,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             i18n::get_app_language,
+            i18n::get_saved_app_language,
             i18n::set_app_language,
             ai::list_ai_providers,
             ai::save_ai_provider,

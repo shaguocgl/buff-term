@@ -511,12 +511,14 @@ async fn run_ai_inspection(
             "role": "user",
             "content": if crate::i18n::is_en() {
                 format!(
-                    "Below are the read-only inspection results collected from the server. Produce a complete Markdown inspection report in English.\n\n{}",
+                    "Below are the read-only inspection results collected from the server. Produce a complete Markdown inspection report in {}.\n\n{}",
+                    crate::i18n::reply_language_label(),
                     baseline
                 )
             } else {
                 format!(
-                    "以下是服务器只读巡检采集结果，请生成完整的中文 Markdown 巡检报告。\n\n{}",
+                    "以下是服务器只读巡检采集结果，请生成完整的{} Markdown 巡检报告。\n\n{}",
+                    crate::i18n::reply_language_label(),
                     baseline
                 )
             }

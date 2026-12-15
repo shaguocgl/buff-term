@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { fmtError } from '../utils/errors';
-import { useI18n, type DictKey, type TFunc } from '../i18n';
+import { localeTag, useI18n, type DictKey, type TFunc } from '../i18n';
 import ConfirmModal from './ConfirmModal';
 import {
   cancelInspection,
@@ -74,7 +74,7 @@ function notifyStatus(report: InspectionReport, t: TFunc): string {
 
 function InspectionPanel({ host, hidden = false, onClose }: Props) {
   const { t, lang } = useI18n();
-  const locale = lang === 'en' ? 'en-US' : 'zh-CN';
+  const locale = localeTag(lang);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [status, setStatus] = useState<InspectionStatus | null>(null);
   const [progress, setProgress] =

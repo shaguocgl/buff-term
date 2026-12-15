@@ -14,7 +14,7 @@ import {
   monitorState,
 } from '../api';
 import type { Host, HostInfo, MonitorSnapshot } from '../types';
-import { useI18n, useT, type TFunc } from '../i18n';
+import { localeTag, useI18n, useT, type TFunc } from '../i18n';
 import { fmtError } from '../utils/errors';
 import { formatBytes, netWindowTotal, type NetCounterPoint } from '../utils/remote';
 import {
@@ -188,7 +188,7 @@ function HistoryChart({
   totalMb: number;
 }) {
   const { t, lang } = useI18n();
-  const locale = lang === 'en' ? 'en-US' : 'zh-CN';
+  const locale = localeTag(lang);
   const [hover, setHover] = useState<{ idx: number; x: number } | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const W = 320;
@@ -456,7 +456,7 @@ function NetChart({
   counters: NetCounterPoint[];
 }) {
   const { t, lang } = useI18n();
-  const locale = lang === 'en' ? 'en-US' : 'zh-CN';
+  const locale = localeTag(lang);
   const [hover, setHover] = useState<{ idx: number; x: number } | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const W = 320;
@@ -597,7 +597,7 @@ function NetChart({
 
 function MonitorPanel({ host, hidden = false, onClose }: Props) {
   const { t, lang } = useI18n();
-  const locale = lang === 'en' ? 'en-US' : 'zh-CN';
+  const locale = localeTag(lang);
   const [snap, setSnap] = useState<MonitorSnapshot | null>(
     () => panelCache.get(host.id)?.snap ?? null,
   );
