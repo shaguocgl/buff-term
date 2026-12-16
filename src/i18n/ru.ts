@@ -389,7 +389,7 @@ export const ru: Dict = {
   "sftp.skipConflicts": "Пропустить конфликтующие файлы",
   "sftp.deleteDirTitle": "Удалить каталог",
   "sftp.deleteFileTitle": "Удалить файл",
-  "sftp.deleteDirBody": "Удалить каталог «{name}»?",
+  "sftp.deleteDirBody": "Удалить каталог «{name}»? Все файлы и вложенные каталоги внутри него также будут удалены.",
   "sftp.deleteFileBody": "Удалить файл «{name}»?",
   "sftp.sensitiveDeleteWarning": "Внимание: это чувствительный путь (SSH/учётные данные/cron/systemd и т. п.); удаление может повлиять на вход или службы.",
   "sftp.sensitiveRenameWarning": "Внимание: это чувствительный путь; переименование может повлиять на вход или службы.",

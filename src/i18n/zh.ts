@@ -449,7 +449,7 @@ export const zh = {
   'sftp.skipConflicts': '跳过冲突项',
   'sftp.deleteDirTitle': '删除目录',
   'sftp.deleteFileTitle': '删除文件',
-  'sftp.deleteDirBody': '确定删除目录 "{name}" 吗？',
+  'sftp.deleteDirBody': '确定删除目录 "{name}" 吗？其中的所有文件和子目录也会一并删除。',
   'sftp.deleteFileBody': '确定删除文件 "{name}" 吗？',
   'sftp.sensitiveDeleteWarning': '注意：该路径属于敏感路径（SSH/凭据/cron/systemd 等），删除可能影响登录或服务。',
   'sftp.sensitiveRenameWarning': '注意：该路径属于敏感路径，重命名可能影响登录或服务。',

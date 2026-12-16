@@ -389,7 +389,7 @@ export const ar: Dict = {
   "sftp.skipConflicts": "تخطي الملفات المتعارضة",
   "sftp.deleteDirTitle": "حذف المجلد",
   "sftp.deleteFileTitle": "حذف الملف",
-  "sftp.deleteDirBody": "حذف المجلد \"{name}\"؟",
+  "sftp.deleteDirBody": "حذف المجلد \"{name}\"؟ ستُحذف أيضًا جميع الملفات والمجلدات الفرعية التي بداخله.",
   "sftp.deleteFileBody": "حذف الملف \"{name}\"؟",
   "sftp.sensitiveDeleteWarning": "تحذير: هذا مسار حساس (SSH/بيانات الاعتماد/cron/systemd، إلخ)؛ حذفه قد يؤثر على تسجيل الدخول أو الخدمات.",
   "sftp.sensitiveRenameWarning": "تحذير: هذا مسار حساس؛ إعادة تسميته قد تؤثر على تسجيل الدخول أو الخدمات.",

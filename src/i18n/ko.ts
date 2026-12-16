@@ -389,7 +389,7 @@ export const ko: Dict = {
   "sftp.skipConflicts": "충돌 항목 건너뛰기",
   "sftp.deleteDirTitle": "디렉터리 삭제",
   "sftp.deleteFileTitle": "파일 삭제",
-  "sftp.deleteDirBody": "디렉터리 \"{name}\"을(를) 삭제하시겠습니까?",
+  "sftp.deleteDirBody": "디렉터리 \"{name}\"을(를) 삭제하시겠습니까? 안의 모든 파일과 하위 디렉터리도 함께 삭제됩니다.",
   "sftp.deleteFileBody": "파일 \"{name}\"을(를) 삭제하시겠습니까?",
   "sftp.sensitiveDeleteWarning": "주의: 민감한 경로(SSH/자격 증명/cron/systemd 등)입니다. 삭제하면 로그인이나 서비스에 영향을 줄 수 있습니다.",
   "sftp.sensitiveRenameWarning": "주의: 민감한 경로입니다. 이름을 바꾸면 로그인이나 서비스에 영향을 줄 수 있습니다.",

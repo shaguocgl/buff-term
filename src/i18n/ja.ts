@@ -389,7 +389,7 @@ export const ja: Dict = {
   "sftp.skipConflicts": "競合するファイルをスキップする",
   "sftp.deleteDirTitle": "ディレクトリを削除します",
   "sftp.deleteFileTitle": "ファイルを削除",
-  "sftp.deleteDirBody": "ディレクトリ「{name}」を削除しますか?",
+  "sftp.deleteDirBody": "ディレクトリ「{name}」を削除しますか? 中のすべてのファイルとサブディレクトリも削除されます。",
   "sftp.deleteFileBody": "ファイル「{name}」を削除しますか?",
   "sftp.sensitiveDeleteWarning": "警告: これは機密パスです (SSH/credentials/cron/systemd など)。削除すると、ログインやサービスに影響が出る可能性があります。",
   "sftp.sensitiveRenameWarning": "警告: これは機密性の高いパスです。名前を変更すると、ログインやサービスに影響する可能性があります。",

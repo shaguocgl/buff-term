@@ -389,7 +389,7 @@ export const zhTW: Dict = {
   "sftp.skipConflicts": "跳過沖突項",
   "sftp.deleteDirTitle": "刪除目錄",
   "sftp.deleteFileTitle": "刪除檔案",
-  "sftp.deleteDirBody": "確定刪除目錄 \"{name}\" 嗎？",
+  "sftp.deleteDirBody": "確定刪除目錄 \"{name}\" 嗎？其中的所有檔案和子目錄也會一併刪除。",
   "sftp.deleteFileBody": "確定刪除檔案 \"{name}\" 嗎？",
   "sftp.sensitiveDeleteWarning": "注意：該路徑屬於敏感路徑（SSH/憑據/cron/systemd 等），刪除可能影響登入或服務。",
   "sftp.sensitiveRenameWarning": "注意：該路徑屬於敏感路徑，重新命名可能影響登入或服務。",

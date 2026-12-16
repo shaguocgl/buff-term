@@ -389,7 +389,7 @@ export const fr: Dict = {
   "sftp.skipConflicts": "Ignorer les fichiers en conflit",
   "sftp.deleteDirTitle": "Supprimer le répertoire",
   "sftp.deleteFileTitle": "Supprimer le fichier",
-  "sftp.deleteDirBody": "Supprimer le répertoire « {name} » ?",
+  "sftp.deleteDirBody": "Supprimer le répertoire « {name} » ? Tous les fichiers et sous-répertoires qu'il contient seront également supprimés.",
   "sftp.deleteFileBody": "Supprimer le fichier « {name} » ?",
   "sftp.sensitiveDeleteWarning": "Attention : il s'agit d'un chemin sensible (SSH/identifiants/cron/systemd, etc.) ; le supprimer peut affecter la connexion ou les services.",
   "sftp.sensitiveRenameWarning": "Attention : il s'agit d'un chemin sensible ; le renommer peut affecter la connexion ou les services.",

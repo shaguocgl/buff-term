@@ -389,7 +389,7 @@ export const de: Dict = {
   "sftp.skipConflicts": "Konfliktdateien überspringen",
   "sftp.deleteDirTitle": "Verzeichnis löschen",
   "sftp.deleteFileTitle": "Datei löschen",
-  "sftp.deleteDirBody": "Verzeichnis \"{name}\" löschen?",
+  "sftp.deleteDirBody": "Verzeichnis \"{name}\" löschen? Alle darin enthaltenen Dateien und Unterverzeichnisse werden ebenfalls gelöscht.",
   "sftp.deleteFileBody": "Datei \"{name}\" löschen?",
   "sftp.sensitiveDeleteWarning": "Warnung: Dies ist ein sensibler Pfad (SSH/Zugangsdaten/cron/systemd usw.); das Löschen kann Anmeldungen oder Dienste beeinträchtigen.",
   "sftp.sensitiveRenameWarning": "Warnung: Dies ist ein sensibler Pfad; das Umbenennen kann Anmeldungen oder Dienste beeinträchtigen.",

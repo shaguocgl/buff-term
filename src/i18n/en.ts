@@ -474,7 +474,7 @@ export const en: Dict = {
   'sftp.skipConflicts': 'Skip conflicting files',
   'sftp.deleteDirTitle': 'Delete directory',
   'sftp.deleteFileTitle': 'Delete file',
-  'sftp.deleteDirBody': 'Delete directory "{name}"?',
+  'sftp.deleteDirBody': 'Delete directory "{name}"? All files and subdirectories inside it will be deleted as well.',
   'sftp.deleteFileBody': 'Delete file "{name}"?',
   'sftp.sensitiveDeleteWarning': 'Warning: this is a sensitive path (SSH/credentials/cron/systemd, etc.); deleting it may affect logins or services.',
   'sftp.sensitiveRenameWarning': 'Warning: this is a sensitive path; renaming it may affect logins or services.',

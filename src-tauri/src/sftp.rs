@@ -2294,6 +2294,84 @@ pub async fn sftp_download_dir(
     })
 }
 
+/// 递归删除时每批并发发出的 lstat/remove 请求数：降低高延迟连接上逐项往返的耗时
+const RECURSIVE_DELETE_BATCH: usize = 32;
+
+/// 递归删除远端目录（含根目录）：SFTP 的 RMDIR 只能删空目录（非空时服务端返回
+/// SSH_FX_FAILURE），因此由客户端深度优先清空子树，最后删根目录。
+/// 逐项 lstat 判定类型，不相信 READDIR 附带属性（部分服务端会回填跟随链接后的
+/// stat 结果，误当真实目录递归会删到链接目标里）；符号链接按条目本身删除，不跟随。
+/// 失败信息带出出错路径，便于定位是哪个条目删不掉。
+async fn remove_remote_dir_tree(sftp: &SftpSession, root: &str) -> Result<(), String> {
+    let mut files: Vec<String> = Vec::new();
+    let mut dirs: Vec<String> = Vec::new();
+    let mut stack: Vec<String> = vec![root.to_string()];
+    while let Some(dir) = stack.pop() {
+        let entries = sftp.read_dir(dir.as_str()).await.map_err(|e| {
+            format!(
+                "{} {dir}: {e}",
+                crate::i18n::t("读取目录失败", "Failed to read the directory")
+            )
+        })?;
+        let paths: Vec<String> = entries
+            .into_iter()
+            .map(|entry| entry.file_name())
+            .filter(|name| name != "." && name != "..")
+            .map(|name| join_remote_rel(&dir, &name))
+            .collect();
+        for chunk in paths.chunks(RECURSIVE_DELETE_BATCH) {
+            let metas = futures_util::future::join_all(
+                chunk.iter().map(|p| sftp.symlink_metadata(p.as_str())),
+            )
+            .await;
+            for (path, meta) in chunk.iter().zip(metas) {
+                let meta = meta.map_err(|e| {
+                    format!(
+                        "{} {path}: {e}",
+                        crate::i18n::t("读取目标信息失败", "Failed to read the target info")
+                    )
+                })?;
+                if meta.file_type().is_dir() {
+                    dirs.push(path.clone());
+                    stack.push(path.clone());
+                } else {
+                    files.push(path.clone());
+                }
+            }
+        }
+    }
+    for chunk in files.chunks(RECURSIVE_DELETE_BATCH) {
+        let results = futures_util::future::join_all(
+            chunk.iter().map(|p| sftp.remove_file(p.as_str())),
+        )
+        .await;
+        for (path, result) in chunk.iter().zip(results) {
+            result.map_err(|e| {
+                format!(
+                    "{} {path}: {e}",
+                    crate::i18n::t("删除文件失败", "Failed to delete the file")
+                )
+            })?;
+        }
+    }
+    // 目录按先序收集，逆序删除保证子目录一定先于父目录
+    for path in dirs.iter().rev() {
+        sftp.remove_dir(path.as_str()).await.map_err(|e| {
+            format!(
+                "{} {path}: {e}",
+                crate::i18n::t("删除目录失败", "Failed to delete the directory")
+            )
+        })?;
+    }
+    sftp.remove_dir(root).await.map_err(|e| {
+        format!(
+            "{} {root}: {e}",
+            crate::i18n::t("删除目录失败", "Failed to delete the directory")
+        )
+    })?;
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn sftp_delete(
     db: State<'_, Arc<Db>>,
@@ -2314,22 +2392,21 @@ pub async fn sftp_delete(
         });
     }
     let started = Instant::now();
-    let result = with_browse_sftp(&manager, &russh, &host, Duration::from_secs(20), |sftp| {
+    // 目录删除可能涉及大量条目，超时对齐目录扫描（120s）；并发批处理已大幅缩短耗时
+    let result = with_browse_sftp(&manager, &russh, &host, Duration::from_secs(120), |sftp| {
         let path = path.clone();
         Box::pin(async move {
             // lstat：符号链接按链接本身删除，不跟随到目标目录
             let meta = sftp
                 .symlink_metadata(path.as_str())
                 .await
-                .map_err(|e| format!("{}: {e}", crate::i18n::t("读取目标信息失败", "Failed to read the target info")))?;
+                .map_err(|e| format!("{} {path}: {e}", crate::i18n::t("读取目标信息失败", "Failed to read the target info")))?;
             if meta.file_type().is_dir() {
-                sftp.remove_dir(path.as_str())
-                    .await
-                    .map_err(|e| format!("{}: {e}", crate::i18n::t("删除目录失败", "Failed to delete the directory")))?;
+                remove_remote_dir_tree(sftp, &path).await?;
             } else {
                 sftp.remove_file(path.as_str())
                     .await
-                    .map_err(|e| format!("{}: {e}", crate::i18n::t("删除文件失败", "Failed to delete the file")))?;
+                    .map_err(|e| format!("{} {path}: {e}", crate::i18n::t("删除文件失败", "Failed to delete the file")))?;
             }
             Ok(())
         })
@@ -3051,6 +3128,262 @@ mod tests {
         assert_eq!(join_remote_rel("/home/alice", "a/b"), "/home/alice/a/b");
         assert_eq!(join_remote_rel("/home/alice/", "a"), "/home/alice/a");
         assert_eq!(join_remote_rel("", "a"), "a");
+    }
+
+    /// 进程内伪 SFTP 服务端：只实现递归删除用到的 opendir/readdir/lstat/close/remove/rmdir，
+    /// 还原 OpenSSH sftp-server 的关键语义——对非空目录 rmdir 返回 SSH_FX_FAILURE。
+    mod fake_sftp {
+        use russh_sftp::protocol::{
+            Attrs, File, FileAttributes, Handle, Name, Status, StatusCode,
+        };
+        use russh_sftp::server::{Handler, StatusReply};
+        use std::collections::{BTreeSet, HashSet};
+        use std::sync::{Arc, Mutex};
+
+        pub struct FakeFs {
+            pub dirs: BTreeSet<String>,
+            pub files: BTreeSet<String>,
+            pub links: BTreeSet<String>,
+            /// remove 返回 PermissionDenied 的路径，模拟删不掉的条目
+            pub locked: BTreeSet<String>,
+            read_done: HashSet<String>,
+        }
+
+        impl FakeFs {
+            pub fn new() -> Self {
+                Self {
+                    dirs: BTreeSet::new(),
+                    files: BTreeSet::new(),
+                    links: BTreeSet::new(),
+                    locked: BTreeSet::new(),
+                    read_done: HashSet::new(),
+                }
+            }
+
+            fn parent(path: &str) -> &str {
+                match path.rfind('/') {
+                    Some(0) => "/",
+                    Some(i) => &path[..i],
+                    None => "",
+                }
+            }
+
+            fn children(&self, dir: &str) -> Vec<(String, u32)> {
+                let mut out = Vec::new();
+                for (set, mode) in [
+                    (&self.dirs, 0o040755u32),
+                    (&self.files, 0o100644u32),
+                    (&self.links, 0o120777u32),
+                ] {
+                    for p in set.iter() {
+                        if p != "/" && Self::parent(p) == dir {
+                            let name = p.rsplit('/').next().unwrap_or("").to_string();
+                            out.push((name, mode));
+                        }
+                    }
+                }
+                out
+            }
+
+            fn attrs(&self, path: &str) -> Option<FileAttributes> {
+                let mode = if self.dirs.contains(path) {
+                    0o040755u32
+                } else if self.files.contains(path) {
+                    0o100644u32
+                } else if self.links.contains(path) {
+                    0o120777u32
+                } else {
+                    return None;
+                };
+                let mut attrs = FileAttributes::empty();
+                attrs.permissions = Some(mode);
+                Some(attrs)
+            }
+        }
+
+        pub struct FakeHandler {
+            pub fs: Arc<Mutex<FakeFs>>,
+        }
+
+        fn ok(id: u32) -> Status {
+            Status {
+                id,
+                status_code: StatusCode::Ok,
+                error_message: "Ok".to_string(),
+                language_tag: "en-US".to_string(),
+            }
+        }
+
+        fn err(code: StatusCode, msg: &str) -> StatusReply {
+            StatusReply::new(code).with_message(msg)
+        }
+
+        impl Handler for FakeHandler {
+            type Error = StatusReply;
+
+            fn unimplemented(&self) -> StatusReply {
+                StatusReply::new(StatusCode::OpUnsupported)
+            }
+
+            async fn close(&mut self, id: u32, _handle: String) -> Result<Status, Self::Error> {
+                Ok(ok(id))
+            }
+
+            async fn opendir(&mut self, id: u32, path: String) -> Result<Handle, Self::Error> {
+                let mut fs = self.fs.lock().unwrap();
+                if !fs.dirs.contains(&path) {
+                    return Err(err(StatusCode::NoSuchFile, "No such file"));
+                }
+                fs.read_done.remove(&path);
+                Ok(Handle { id, handle: path })
+            }
+
+            async fn readdir(&mut self, id: u32, handle: String) -> Result<Name, Self::Error> {
+                let mut fs = self.fs.lock().unwrap();
+                if !fs.read_done.insert(handle.clone()) {
+                    return Err(StatusReply::new(StatusCode::Eof));
+                }
+                let self_attrs = fs.attrs(&handle).unwrap_or_default();
+                let mut files = vec![File::new(".", self_attrs), File::dummy("..")];
+                for (name, mode) in fs.children(&handle) {
+                    let mut attrs = FileAttributes::empty();
+                    attrs.permissions = Some(mode);
+                    files.push(File::new(name, attrs));
+                }
+                Ok(Name { id, files })
+            }
+
+            async fn lstat(&mut self, id: u32, path: String) -> Result<Attrs, Self::Error> {
+                let fs = self.fs.lock().unwrap();
+                let attrs = fs
+                    .attrs(&path)
+                    .ok_or_else(|| err(StatusCode::NoSuchFile, "No such file"))?;
+                Ok(Attrs { id, attrs })
+            }
+
+            async fn remove(&mut self, id: u32, filename: String) -> Result<Status, Self::Error> {
+                let mut fs = self.fs.lock().unwrap();
+                if fs.locked.contains(&filename) {
+                    return Err(err(StatusCode::PermissionDenied, "Permission denied"));
+                }
+                if fs.files.remove(&filename) || fs.links.remove(&filename) {
+                    return Ok(ok(id));
+                }
+                if fs.dirs.contains(&filename) {
+                    // POSIX unlink 目录报 EISDIR
+                    return Err(err(StatusCode::Failure, "Failure"));
+                }
+                Err(err(StatusCode::NoSuchFile, "No such file"))
+            }
+
+            async fn rmdir(&mut self, id: u32, path: String) -> Result<Status, Self::Error> {
+                let mut fs = self.fs.lock().unwrap();
+                if !fs.dirs.contains(&path) {
+                    return Err(err(StatusCode::NoSuchFile, "No such file"));
+                }
+                if path == "/" || !fs.children(&path).is_empty() {
+                    return Err(err(StatusCode::Failure, "Failure"));
+                }
+                fs.dirs.remove(&path);
+                fs.read_done.remove(&path);
+                Ok(ok(id))
+            }
+        }
+    }
+
+    fn seed_fake_fs() -> std::sync::Arc<std::sync::Mutex<fake_sftp::FakeFs>> {
+        use fake_sftp::FakeFs;
+        let fs = std::sync::Arc::new(std::sync::Mutex::new(FakeFs::new()));
+        {
+            let mut f = fs.lock().unwrap();
+            for d in [
+                "/",
+                "/root",
+                "/root/config",
+                "/root/config/prod",
+                "/root/config/prod/nested",
+                "/outside",
+            ] {
+                f.dirs.insert(d.to_string());
+            }
+            for file in [
+                "/root/config/prod/app-update.yml",
+                "/root/config/prod/auth.yml",
+                "/root/config/prod/nested/biz.yml",
+                "/root/config/top.txt",
+                "/root/keep.txt",
+                "/outside/keep.txt",
+            ] {
+                f.files.insert(file.to_string());
+            }
+            f.links.insert("/root/config/link-dir".to_string());
+            f.links.insert("/root/config/prod/link-file".to_string());
+        }
+        fs
+    }
+
+    async fn connect_fake_sftp(
+        fs: std::sync::Arc<std::sync::Mutex<fake_sftp::FakeFs>>,
+    ) -> SftpSession {
+        let (client, server) = tokio::io::duplex(256 * 1024);
+        russh_sftp::server::run(server, fake_sftp::FakeHandler { fs }).await;
+        SftpSession::new(client).await.expect("初始化 SFTP 失败")
+    }
+
+    /// 递归删除：非空目录先清空子树再删目录本身（服务端 RMDIR 非空目录返回
+    /// Failure 的语义下也能成功）；符号链接按链接本身删除，不跟随进链接目标。
+    #[test]
+    fn remove_remote_dir_tree_recurses_without_following_symlinks() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("创建 tokio runtime 失败");
+        rt.block_on(async {
+            let fs = seed_fake_fs();
+            let sftp = connect_fake_sftp(fs.clone()).await;
+
+            remove_remote_dir_tree(&sftp, "/root/config")
+                .await
+                .expect("递归删除非空目录失败");
+
+            let f = fs.lock().unwrap();
+            assert!(!f.dirs.contains("/root/config"));
+            assert!(!f.dirs.contains("/root/config/prod"));
+            assert!(!f.dirs.contains("/root/config/prod/nested"));
+            assert!(f.dirs.contains("/root"), "父目录应保留");
+            assert!(f.dirs.contains("/outside"), "符号链接目标目录不得被删");
+            assert!(f.files.contains("/outside/keep.txt"), "符号链接目标内容不得被删");
+            assert!(f.files.contains("/root/keep.txt"), "目录外文件应保留");
+            assert!(f.links.is_empty(), "符号链接本身应被删除");
+            let leftover: Vec<&String> = f.files.iter().collect();
+            assert_eq!(leftover, vec!["/outside/keep.txt", "/root/keep.txt"]);
+        });
+    }
+
+    /// 删除失败时错误信息带出具体路径与原因，而不是只返回服务端通用 Failure。
+    #[test]
+    fn remove_remote_dir_tree_reports_failing_entry_path() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("创建 tokio runtime 失败");
+        rt.block_on(async {
+            let fs = seed_fake_fs();
+            fs.lock()
+                .unwrap()
+                .locked
+                .insert("/root/config/prod/nested/biz.yml".to_string());
+            let sftp = connect_fake_sftp(fs.clone()).await;
+
+            let err = remove_remote_dir_tree(&sftp, "/root/config")
+                .await
+                .expect_err("存在删不掉的条目时应返回错误");
+            assert!(err.contains("/root/config/prod/nested/biz.yml"), "{err}");
+            assert!(err.contains("Permission denied"), "{err}");
+            let f = fs.lock().unwrap();
+            assert!(f.files.contains("/root/config/prod/nested/biz.yml"));
+            assert!(f.dirs.contains("/root/config"), "目录本身不应被提前删除");
+        });
     }
 
     /// 目录扫描：只收常规文件/目录，符号链接、凭据类文件与敏感目录整体跳过，
