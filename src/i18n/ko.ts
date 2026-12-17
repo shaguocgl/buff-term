@@ -729,4 +729,14 @@ export const ko: Dict = {
   "app.closeTabTitle": "탭 닫기",
   "app.closeTabBody": "이 파일에 저장되지 않은 변경 사항이 있으며 닫으면 사라집니다. 닫으시겠습니까?",
   "app.discardClose": "버리고 닫기",
+
+  "chat.newConversation": "새 대화",
+  "chat.historyTitle": "대화 기록",
+  "chat.noHistory": "아직 대화 기록이 없습니다",
+  "chat.deleteConversation": "대화 삭제",
+  "chat.deleteConversationTitle": "대화 삭제",
+  "chat.deleteConversationBody": "이 대화와 모든 메시지를 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.",
+  "chat.deleteConversationRunning": "이 대화가 아직 실행 중입니다. 삭제하면 현재 작업이 중지됩니다.",
+  "chat.otherRunning": "이 호스트에서 다른 대화가 실행 중입니다",
+  "chat.switchToRunning": "전환",
 };

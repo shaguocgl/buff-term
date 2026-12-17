@@ -14,6 +14,33 @@ pub struct Db {
     conn: Mutex<Connection>,
 }
 
+/// AI 对话列表摘要行（不加载完整历史，供历史对话列表轻量展示）。
+#[derive(Debug, Clone)]
+pub struct AiConversationSummaryRow {
+    pub id: String,
+    pub title: String,
+    /// 毫秒时间戳
+    pub created_at: u64,
+    /// 毫秒时间戳
+    pub updated_at: u64,
+    pub has_messages: bool,
+}
+
+/// AI 对话完整记录（canonical 历史 / 任务台账 / 压缩记忆均存 JSON 串）。
+#[derive(Debug, Clone)]
+pub struct AiConversationRecord {
+    pub id: String,
+    pub host_id: String,
+    pub title: String,
+    pub history_json: String,
+    pub plan_json: Option<String>,
+    pub memory_json: Option<String>,
+    /// 毫秒时间戳
+    pub created_at: u64,
+    /// 毫秒时间戳
+    pub updated_at: u64,
+}
+
 /// 全局数据库入口：供凭据解密等非 Tauri 上下文直接读取数据库。
 static GLOBAL_DB: OnceLock<Arc<Db>> = OnceLock::new();
 
@@ -196,7 +223,19 @@ impl Db {
                  source       TEXT NOT NULL DEFAULT 'manual'
              );
              CREATE INDEX IF NOT EXISTS idx_metrics_host_ts ON host_metrics(host_id, ts DESC);
-             CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_logs(ts DESC);",
+             CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_logs(ts DESC);
+             CREATE TABLE IF NOT EXISTS ai_conversations (
+                 id           TEXT PRIMARY KEY,
+                 host_id      TEXT NOT NULL,
+                 title        TEXT NOT NULL DEFAULT '',
+                 history_json TEXT NOT NULL DEFAULT '[]',
+                 plan_json    TEXT,
+                 memory_json  TEXT,
+                 created_at   INTEGER NOT NULL,
+                 updated_at   INTEGER NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS idx_ai_conversations_host
+                 ON ai_conversations(host_id, updated_at DESC);",
         )?;
 
         // 迁移：ai_models.context_window。旧库没有该列时补上，默认 128k；
@@ -1348,6 +1387,10 @@ impl Db {
             "DELETE FROM inspection_prefs WHERE host_id=?1",
             params![host_id],
         )?;
+        tx.execute(
+            "DELETE FROM ai_conversations WHERE host_id=?1",
+            params![host_id],
+        )?;
         tx.commit()
     }
 
@@ -1380,6 +1423,124 @@ impl Db {
             [],
         )?;
         Ok(())
+    }
+
+    // ---------- AI 对话持久化 ----------
+
+    /// 某主机的对话摘要列表（按最近更新倒序，不读取完整历史正文）。
+    pub fn list_ai_conversation_summaries(
+        &self,
+        host_id: &str,
+    ) -> rusqlite::Result<Vec<AiConversationSummaryRow>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, title, created_at, updated_at,
+                    (history_json IS NOT NULL AND history_json NOT IN ('', '[]'))
+             FROM ai_conversations WHERE host_id=?1
+             ORDER BY updated_at DESC, created_at DESC",
+        )?;
+        let rows = stmt.query_map(params![host_id], |row| {
+            Ok(AiConversationSummaryRow {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                created_at: row.get::<_, i64>(2)?.max(0) as u64,
+                updated_at: row.get::<_, i64>(3)?.max(0) as u64,
+                has_messages: row.get::<_, i64>(4)? != 0,
+            })
+        })?;
+        rows.collect()
+    }
+
+    /// 读取单个对话的完整记录。
+    pub fn get_ai_conversation(&self, id: &str) -> rusqlite::Result<Option<AiConversationRecord>> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT id, host_id, title, history_json, plan_json, memory_json, created_at, updated_at
+             FROM ai_conversations WHERE id=?1",
+            params![id],
+            |row| {
+                Ok(AiConversationRecord {
+                    id: row.get(0)?,
+                    host_id: row.get(1)?,
+                    title: row.get(2)?,
+                    history_json: row.get(3)?,
+                    plan_json: row.get(4)?,
+                    memory_json: row.get(5)?,
+                    created_at: row.get::<_, i64>(6)?.max(0) as u64,
+                    updated_at: row.get::<_, i64>(7)?.max(0) as u64,
+                })
+            },
+        )
+        .optional()
+    }
+
+    /// 新增或整行更新对话记录。
+    pub fn save_ai_conversation(&self, rec: &AiConversationRecord) -> rusqlite::Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO ai_conversations (id, host_id, title, history_json, plan_json, memory_json, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(id) DO UPDATE SET
+               title=excluded.title,
+               history_json=excluded.history_json,
+               plan_json=excluded.plan_json,
+               memory_json=excluded.memory_json,
+               updated_at=excluded.updated_at",
+            params![
+                rec.id,
+                rec.host_id,
+                rec.title,
+                rec.history_json,
+                rec.plan_json,
+                rec.memory_json,
+                rec.created_at as i64,
+                rec.updated_at as i64,
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// 仅更新任务台账与更新时间（台账更新频繁于整段历史落库，避免重复序列化大历史）。
+    pub fn update_ai_conversation_plan(
+        &self,
+        id: &str,
+        plan_json: Option<&str>,
+        updated_at: u64,
+    ) -> rusqlite::Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE ai_conversations SET plan_json=?2, updated_at=?3 WHERE id=?1",
+            params![id, plan_json, updated_at as i64],
+        )?;
+        Ok(())
+    }
+
+    /// 删除指定主机下的单个对话。
+    pub fn delete_ai_conversation(&self, host_id: &str, id: &str) -> rusqlite::Result<usize> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "DELETE FROM ai_conversations WHERE id=?1 AND host_id=?2",
+            params![id, host_id],
+        )
+    }
+
+    /// 删除某主机的全部对话（主机连接信息变更时清空旧服务器的历史）。
+    pub fn delete_ai_conversations_for_host(&self, host_id: &str) -> rusqlite::Result<usize> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "DELETE FROM ai_conversations WHERE host_id=?1",
+            params![host_id],
+        )
+    }
+
+    /// 启动时清理从未发过消息的空对话（切换/新建后未发送就退出的残留行）。
+    pub fn prune_empty_ai_conversations(&self) -> rusqlite::Result<usize> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "DELETE FROM ai_conversations
+             WHERE history_json IS NULL OR history_json IN ('', '[]')",
+            [],
+        )
     }
 }
 

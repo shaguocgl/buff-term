@@ -729,4 +729,14 @@ export const pt: Dict = {
   "app.closeTabTitle": "Fechar aba",
   "app.closeTabBody": "Este arquivo tem alterações não salvas que serão perdidas. Fechar mesmo assim?",
   "app.discardClose": "Descartar e fechar",
+
+  "chat.newConversation": "Nova conversa",
+  "chat.historyTitle": "Histórico de conversas",
+  "chat.noHistory": "Nenhuma conversa anterior ainda",
+  "chat.deleteConversation": "Excluir conversa",
+  "chat.deleteConversationTitle": "Excluir conversa",
+  "chat.deleteConversationBody": "Excluir esta conversa e todas as suas mensagens? Esta ação não pode ser desfeita.",
+  "chat.deleteConversationRunning": "Esta conversa ainda está em andamento; excluí-la interromperá a tarefa atual.",
+  "chat.otherRunning": "Outra conversa está em execução neste host",
+  "chat.switchToRunning": "Alternar",
 };

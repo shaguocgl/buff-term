@@ -103,6 +103,8 @@ pub fn run() {
             // 清理 365 天前的审计日志
             let audit_cutoff = cutoff.saturating_sub(275 * 24 * 3600);
             let _ = db.prune_audit_logs(audit_cutoff);
+            // 清理从未发过消息的空对话残留行
+            let _ = db.prune_empty_ai_conversations();
             // 上次异常退出遗留的「运行中」巡检/整改标记为已取消
             let _ = db.mark_stale_running_cancelled();
             // 回收上次运行（含崩溃/强杀）残留的 agent 输出归档目录：
@@ -189,9 +191,10 @@ pub fn run() {
             agent::agent_approve,
             agent::agent_continue,
             agent::agent_cancel,
-            agent::agent_reset,
-            agent::get_history,
-            agent::get_task_plan,
+            agent::list_conversations,
+            agent::create_conversation,
+            agent::delete_conversation,
+            agent::get_conversation_state,
             agent::get_context_usage,
             audit::list_audit_logs,
             audit::clear_audit_logs,

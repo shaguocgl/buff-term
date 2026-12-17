@@ -175,12 +175,13 @@ format!(
 
 ### 4.3 请求流程
 
-1. `agent_chat(session_id, message, permission_mode)`：
+1. `agent_chat(session_id, conversation_id, message, permission_mode)`：
    - 安全级别为强类型 `PermissionMode`（`all` / `smart` / `none`），由前端传入；
    - 取该会话的主机、启用的 AI 平台、**激活模型**（`ai_models.is_active`，无激活则取第一个）、钥匙串里的 API Key；
-   - 取自定义审核规则；按主机 id 恢复/新建历史（首轮注入系统提示词）；canonical history 在内存中完整保留，每次请求前按模型窗口生成发送视图；
-   - 清空对话时 `agent_reset` 会取消该主机上实际在跑的循环并递增“历史代数”（主机级），旧循环结束后不再写回过期历史；
-   - 前端通过 `get_history(host_id)` 重新打开聊天面板时恢复该主机的历史消息与工具卡片；
+   - 取自定义审核规则；按对话 id 加载历史（首轮注入系统提示词）；canonical history 只追加不裁剪，每次请求前按模型窗口生成发送视图；
+   - 每台主机支持多个历史对话，持久化在 `ai_conversations` 表（历史 / 任务台账 / 压缩记忆 / 标题 / 时间）；用户消息与循环中的消息实时同步进内存对话，循环结束经租约校验对话代数后整体写回并落库；
+   - 删除对话会取消其正在运行的循环、移除条目并递增代数，旧循环结束后不再写回过期历史；主机删除或连接信息变更时级联清理该主机的全部对话；
+   - 前端通过 `list_conversations(host_id)` 展示历史对话列表，通过 `get_conversation_state(host_id, conversation_id)` 恢复单个对话的消息、工具卡片、任务台账以及进行中的实时快照（流式正文 / 待审批或执行中的工具 / 轮次确认），切换标签或切回主机后可继续看到并操作进行中的对话；
 2. 循环调用 OpenAI 兼容接口（`POST {base_url}/chat/completions`，`stream: true`）：
    - 解析 SSE `data:` 行，累积 `content` 与按 index 归组的 `tool_calls`（id / name / arguments 增量拼接）；
    - 处理流结束时缓冲区残留的未换行数据，避免最后一段内容丢失；
@@ -194,11 +195,11 @@ sequenceDiagram
   participant UI as 前端
   participant AG as agent.rs
   participant CH as mpsc 通道
-  UI->>AG: agent_chat(session, msg, permission)
+  UI->>AG: agent_chat(session, conversation, msg, permission)
   AG->>AG: 模型返回 tool_call
   AG->>UI: ai:tool state=request（等待审批）
   AG->>CH: rx.recv() 同步等待
-  UI->>AG: agent_approve(session, tool_call_id, allow)
+  UI->>AG: agent_approve(conversation, tool_call_id, allow)
   AG->>CH: Control::Approve 投递
   AG-->>UI: ai:tool state=approved/denied
   AG->>AG: 执行工具 / 回填结果
@@ -222,7 +223,7 @@ sequenceDiagram
 - **取消即终止**：工具执行期间点「停止」会触发 `CancellationToken`，SSH 层向远端进程发送 `SIGTERM` 并关闭通道，不再只断开本地连接把命令留在服务器上继续跑；取消导致的错误不重连、不重试（避免被取消的命令再执行一遍）；
 - **网络阶段可中断**：HTTP 发送（连接 / 上传 / 等首字节）与流式读取都参与 `select!`，点「停止」不必等响应头或当前数据块返回；
 - **执行顺序确定**：`tool_calls` 按流内 `index` 用 `BTreeMap` 归组，执行顺序与模型声明一致；模型不下发 `id` 时补本地 `call_{index}`，保证审批回执匹配与结果配对消歧；
-- **同主机互斥**：历史 / 任务台账 / 历史代数 / 活动循环登记全部按 `host_id` 索引，同一主机同一时刻只允许一个 agent 循环（否则两个会话各自读副本→整段写回会互相覆盖）。新消息会等待旧循环释放（最多 10 秒，覆盖停止 / 清空后旧循环退出的窗口），超时才提示「该主机已有正在进行的 AI 对话」；
+- **同主机互斥**：同一主机同一时刻只允许一个 agent 循环（同一主机的多个对话共享该约束；否则两个循环各自读副本→整段写回会互相覆盖历史）。新消息会等待旧循环释放（最多 10 秒，覆盖停止 / 删除后旧循环退出的窗口），超时才提示「该主机已有正在进行的 AI 对话」；前端在历史对话列表中标记正在运行的对话，当前对话空闲时对其他运行中对话给出切换入口；
 - **流式超时语义**：请求超时为「连接 15 秒 + 相邻数据块空闲 120 秒」（`read_timeout`），而不是整个响应的总时长，长回复不会被整体打断。
 
 ### 4.4 审批与安全级别

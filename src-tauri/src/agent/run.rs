@@ -48,6 +48,8 @@ pub(super) struct RunCtx<'a> {
     pub(super) host: &'a Host,
     /// 发起对话的前端会话 id（事件路由）
     pub(super) session_id: u32,
+    /// 本轮循环所属的对话 id（事件路由与实时态更新）
+    pub(super) conversation_id: &'a str,
     /// 审批权限模式
     pub(super) permission_mode: PermissionMode,
     /// 智能模式下的自定义危险规则
@@ -231,23 +233,15 @@ fn assistant_tool_calls_message(content: &str, calls: &[PreparedCall]) -> Value 
     })
 }
 
-/// 追加一条 tool 结果消息。content 在这里逐字保留：长输出在写入前已由
+/// 构造一条 tool 结果消息。content 在这里逐字保留：长输出在写入前已由
 /// store_tool_output 换成「有界预览 + 归档引用」，归档失败时完整原文留在
 /// canonical 历史里（发送视图仍可按预算裁剪，不回读这条消息本体）。
-fn push_tool_message(history: &mut Vec<Value>, tool_call_id: &str, content: &str) {
-    history.push(serde_json::json!({
+fn tool_message(tool_call_id: &str, content: &str) -> Value {
+    serde_json::json!({
         "role": "tool",
         "tool_call_id": tool_call_id,
         "content": content,
-    }));
-}
-
-/// 中断/会话结束时为尚未回填结果的 tool_call 补一条 tool 消息，
-/// 否则历史里会留下没有 tool 结果的 assistant.tool_calls，OpenAI 兼容平台会直接拒绝下一次请求（400）。
-fn backfill_unanswered(history: &mut Vec<Value>, calls: &[PreparedCall], note: &str) {
-    for call in calls {
-        push_tool_message(history, &call.id, note);
-    }
+    })
 }
 
 /// 工具执行失败时回填给模型的 tool 消息文本。
@@ -375,10 +369,30 @@ impl RunCtx<'_> {
                 None,
             ),
         };
+        // 同步实时态：切回正在运行的对话时据此恢复审批 / 执行中的工具卡片
+        let seq = match state {
+            ToolState::Request => match &reason {
+                Some(reason) => self.lease.live_tool_request(
+                    &call.id,
+                    call.display_name(),
+                    args,
+                    reason,
+                    APPROVAL_TIMEOUT_SECS,
+                ),
+                None => 0,
+            },
+            ToolState::Running => {
+                self.lease
+                    .live_tool_running(&call.id, call.display_name(), args)
+            }
+            _ => self.lease.live_tool_finished(&call.id),
+        };
         let _ = self.app.emit(
             "ai:tool",
             AiTool {
                 session_id: self.session_id,
+                conversation_id: self.conversation_id.to_string(),
+                seq,
                 tool_call_id: call.id.clone(),
                 name: call.display_name().to_string(),
                 args: args.clone(),
@@ -392,10 +406,13 @@ impl RunCtx<'_> {
 
     /// 下发一段正文增量（ai:stream）
     fn emit_stream(&self, delta: &str) {
+        let seq = self.lease.push_streaming(delta);
         let _ = self.app.emit(
             "ai:stream",
             AiStream {
                 session_id: self.session_id,
+                conversation_id: self.conversation_id.to_string(),
+                seq,
                 delta: delta.to_string(),
             },
         );
@@ -462,6 +479,30 @@ impl<'a> AgentRun<'a> {
         (self.history, self.memory)
     }
 
+    /// 追加一条历史消息并同步到共享对话（切回对话时立即可见）。
+    fn push_message(&mut self, msg: Value) {
+        self.ctx.lease.push_history_message(msg.clone(), false);
+        self.history.push(msg);
+    }
+
+    /// 追加一条助手消息并同步清空流式缓冲（避免快照把流式文本与落盘正文重复拼接）。
+    fn push_assistant_message(&mut self, msg: Value) {
+        self.ctx.lease.push_history_message(msg.clone(), true);
+        self.history.push(msg);
+    }
+
+    /// 追加一条 tool 结果消息（每个 tool_call 恰好一条）。
+    fn push_tool_result(&mut self, tool_call_id: &str, content: &str) {
+        self.push_message(tool_message(tool_call_id, content));
+    }
+
+    /// 为尚未回填结果的 tool_call 补一条 tool 消息。
+    fn backfill_calls(&mut self, calls: &[PreparedCall], note: &str) {
+        for call in calls {
+            self.push_tool_result(&call.id, note);
+        }
+    }
+
     /// 主循环：每轮一次模型请求 + 依次执行其工具调用，直到模型给出最终回复、
     /// 用户中断或请求出错。每个调用执行后必须恰好回填一条 tool 消息。
     pub(super) async fn run(&mut self) -> Result<RunOutcome, String> {
@@ -497,12 +538,10 @@ impl<'a> AgentRun<'a> {
                 } else {
                     reply.content
                 };
-                self.history
-                    .push(serde_json::json!({"role": "assistant", "content": content}));
+                self.push_assistant_message(serde_json::json!({"role": "assistant", "content": content}));
                 return Ok(RunOutcome::Done);
             }
-            self.history
-                .push(assistant_tool_calls_message(&reply.content, &calls));
+            self.push_assistant_message(assistant_tool_calls_message(&reply.content, &calls));
             // 不变量：每次迭代推进前都必须为 calls[i] 恰好补一条 tool 消息，
             // 否则历史里会留下没有结果的 tool_call，下一次请求会被平台拒绝（400）。
             // 因此本循环内的所有提前返回都要先 backfill 剩余调用。
@@ -519,11 +558,11 @@ impl<'a> AgentRun<'a> {
                 };
                 match flow {
                     CallFlow::Interrupted { note } => {
-                        backfill_unanswered(&mut self.history, &calls[i..], note);
+                        self.backfill_calls(&calls[i..], note);
                         return Ok(RunOutcome::Cancelled);
                     }
                     CallFlow::InterruptedAfter { note } => {
-                        backfill_unanswered(&mut self.history, &calls[i + 1..], note);
+                        self.backfill_calls(&calls[i + 1..], note);
                         return Ok(RunOutcome::Cancelled);
                     }
                     CallFlow::Next => {}
@@ -536,10 +575,18 @@ impl<'a> AgentRun<'a> {
     /// 期间收到 Cancel 或通道关闭按中断处理，保证「停止」按钮始终生效。
     async fn wait_continue_decision(&mut self, rounds_done: u32, batch: u32) -> ContinueDecision {
         let ctx = self.ctx;
+        // 同步实时态：切回对话时仍能看到「继续 / 停止」确认卡片
+        let seq = ctx.lease.live_set_rounds(Some(super::LiveRoundsView {
+            rounds_done,
+            batch,
+            timeout_secs: APPROVAL_TIMEOUT_SECS,
+        }));
         let _ = ctx.app.emit(
             "ai:rounds-exhausted",
             AiRoundsExhausted {
                 session_id: ctx.session_id,
+                conversation_id: ctx.conversation_id.to_string(),
+                seq,
                 rounds_done,
                 batch,
                 timeout_secs: APPROVAL_TIMEOUT_SECS,
@@ -560,10 +607,13 @@ impl<'a> AgentRun<'a> {
             Waited::TimedOut => (ContinueDecision::Stop, true),
             Waited::Cancelled => (ContinueDecision::Cancelled, false),
         };
+        let seq = ctx.lease.live_set_rounds(None);
         let _ = ctx.app.emit(
             "ai:rounds-resolved",
             AiRoundsResolved {
                 session_id: ctx.session_id,
+                conversation_id: ctx.conversation_id.to_string(),
+                seq,
                 continued: matches!(decision, ContinueDecision::Continue),
                 timed_out,
             },
@@ -576,7 +626,7 @@ impl<'a> AgentRun<'a> {
     async fn request_completion(&mut self) -> Result<Option<StreamReply>, String> {
         let ctx = self.ctx;
         let tools = tools_schema();
-        let plan_block = ctx.agents.plan_block(&ctx.host.id);
+        let plan_block = ctx.agents.plan_block(&ctx.host.id, ctx.conversation_id);
         let mut effective_window = ctx.context_window;
         let mut reactive_retried = false;
         // 首次尝试携带 stream_options.include_usage；平台拒绝时去掉并记住，后续请求不再带。
@@ -685,6 +735,7 @@ impl<'a> AgentRun<'a> {
             usage.estimated = false;
             usage.calibrated = false;
         }
+        usage.conversation_id = ctx.conversation_id.to_string();
         let _ = ctx.app.emit("ai:context", usage);
         Ok(Some(reply))
     }
@@ -756,8 +807,10 @@ impl<'a> AgentRun<'a> {
                     Some(msg.clone()),
                     started,
                 );
+                // 先落历史再发终态事件：快照若落在两者之间，历史已含结果且
+                // 事件序号晚于快照，前端重放事件即可对齐，不会丢失输出
+                self.push_tool_result(&call.id, &failure_note(msg));
                 ctx.emit_tool(call, &raw, ToolEvent::Error(msg.clone()));
-                push_tool_message(&mut self.history, &call.id, &failure_note(msg));
                 return CallFlow::Next;
             }
         };
@@ -779,28 +832,34 @@ impl<'a> AgentRun<'a> {
                 Some(msg.clone()),
                 started,
             );
+            self.push_tool_result(&call.id, &failure_note(&msg));
             ctx.emit_tool(call, args, ToolEvent::Error(msg.clone()));
-            push_tool_message(&mut self.history, &call.id, &failure_note(&msg));
             return CallFlow::Next;
         };
 
         // 任务台账工具：只更新本地状态，不访问远程主机、不参与审批。
         if tool == Tool::UpdateTaskPlan {
-            let existing = ctx.agents.plan(&ctx.host.id).unwrap_or_default();
+            let existing = ctx
+                .agents
+                .plan(&ctx.host.id, ctx.conversation_id)
+                .unwrap_or_default();
             let plan = parse_task_plan_patch(args, existing);
             // reset 作废本次写回时不发事件，避免陈旧台账盖掉刚清空的前端状态
-            if ctx.lease.set_plan(plan.clone()) {
+            if ctx.lease.set_plan(ctx.db, plan.clone()) {
+                let seq = ctx.lease.bump_live_seq();
                 let _ = ctx.app.emit(
                     "ai:plan",
                     AiPlan {
                         session_id: ctx.session_id,
+                        conversation_id: ctx.conversation_id.to_string(),
+                        seq,
                         plan,
                     },
                 );
             }
             let plan_note = t("计划已更新", "Task plan updated");
+            self.push_tool_result(&call.id, plan_note);
             ctx.emit_tool(call, args, ToolEvent::Result(plan_note.to_string()));
-            push_tool_message(&mut self.history, &call.id, plan_note);
             return CallFlow::Next;
         }
 
@@ -816,12 +875,12 @@ impl<'a> AgentRun<'a> {
             .await
             {
                 Some(Ok(text)) => {
+                    self.push_tool_result(&call.id, &text);
                     ctx.emit_tool(call, args, ToolEvent::Result(text.clone()));
-                    push_tool_message(&mut self.history, &call.id, &text);
                 }
                 Some(Err(err)) => {
+                    self.push_tool_result(&call.id, &failure_note(&err));
                     ctx.emit_tool(call, args, ToolEvent::Error(err.clone()));
-                    push_tool_message(&mut self.history, &call.id, &failure_note(&err));
                 }
                 None => {
                     return CallFlow::Interrupted {
@@ -887,28 +946,34 @@ impl<'a> AgentRun<'a> {
                         note.clone(),
                         started,
                     );
+                    let denied_note = if timed_out {
+                        t(
+                            "等待审批超时，已按拒绝处理",
+                            "Approval timed out; treated as denied",
+                        )
+                    } else {
+                        t("用户拒绝执行该操作", "The user denied this operation")
+                    };
+                    self.push_tool_result(&call.id, denied_note);
                     ctx.emit_tool(call, args, ToolEvent::Denied { reason: note });
-                    push_tool_message(
-                        &mut self.history,
-                        &call.id,
-                        if timed_out {
-                            t(
-                                "等待审批超时，已按拒绝处理",
-                                "Approval timed out; treated as denied",
-                            )
-                        } else {
-                            t("用户拒绝执行该操作", "The user denied this operation")
-                        },
-                    );
                     return CallFlow::Next;
                 }
                 ApprovalDecision::Cancelled => {
-                    return CallFlow::Interrupted {
-                        note: t(
-                            "用户已中断，该工具未执行",
-                            "Interrupted by the user; this tool was not executed",
-                        ),
-                    };
+                    // 先回填当前调用的 tool 消息再发 denied 事件，保证快照与事件一致；
+                    // 剩余调用由 InterruptedAfter 回填
+                    let note = t(
+                        "用户已中断，该工具未执行",
+                        "Interrupted by the user; this tool was not executed",
+                    );
+                    self.push_tool_result(&call.id, note);
+                    ctx.emit_tool(
+                        call,
+                        args,
+                        ToolEvent::Denied {
+                            reason: Some(t("用户已中断", "Interrupted by the user").to_string()),
+                        },
+                    );
+                    return CallFlow::InterruptedAfter { note };
                 }
             },
         };
@@ -922,14 +987,14 @@ impl<'a> AgentRun<'a> {
             // 发 SIGTERM），给它有界的清理时间，再回填未执行的工具结果
             cancel.cancel();
             let _ = tokio::time::timeout(Duration::from_secs(5), &mut exec).await;
+            let note = t("用户已中断执行", "Interrupted by the user");
+            self.push_tool_result(&call.id, note);
             ctx.emit_tool(
                 call,
                 args,
                 ToolEvent::Error(t("已中断", "Interrupted").into()),
             );
-            return CallFlow::Interrupted {
-                note: t("用户已中断执行", "Interrupted by the user"),
-            };
+            return CallFlow::InterruptedAfter { note };
         };
         match result {
             Ok(output) => {
@@ -961,8 +1026,8 @@ impl<'a> AgentRun<'a> {
                             Some(stored.clone()),
                             started,
                         );
+                        self.push_tool_result(&call.id, &stored);
                         ctx.emit_tool(call, args, ToolEvent::Result(stored.clone()));
-                        push_tool_message(&mut self.history, &call.id, &stored);
                         return CallFlow::InterruptedAfter {
                             note: t(
                                 "用户已中断，该工具未执行",
@@ -979,8 +1044,8 @@ impl<'a> AgentRun<'a> {
                     Some(stored.clone()),
                     started,
                 );
+                self.push_tool_result(&call.id, &stored);
                 ctx.emit_tool(call, args, ToolEvent::Result(stored.clone()));
-                push_tool_message(&mut self.history, &call.id, &stored);
             }
             Err(err) => {
                 ctx.audit(
@@ -991,8 +1056,8 @@ impl<'a> AgentRun<'a> {
                     Some(err.clone()),
                     started,
                 );
+                self.push_tool_result(&call.id, &failure_note(&err));
                 ctx.emit_tool(call, args, ToolEvent::Error(err.clone()));
-                push_tool_message(&mut self.history, &call.id, &failure_note(&err));
             }
         }
         CallFlow::Next
@@ -1055,8 +1120,8 @@ impl<'a> AgentRun<'a> {
         Some(())
     }
 
-    /// 发出审批请求并等待用户决定：超时按拒绝处理，中断时补一条 denied
-    /// 事件关闭仍停在 request 态的审批卡片。
+    /// 发出审批请求并等待用户决定：超时按拒绝处理；
+    /// 中断时由调用方回填 tool 消息并发出 denied 事件关闭审批卡片。
     async fn request_approval(
         &mut self,
         call: &PreparedCall,
@@ -1099,18 +1164,7 @@ impl<'a> AgentRun<'a> {
                 ),
                 timed_out: true,
             },
-            Waited::Cancelled => {
-                // 当前调用的审批卡片还停在 request 态（按钮可点），
-                // 补一条 denied 让前端关闭它；其余未展示的调用无需发事件
-                ctx.emit_tool(
-                    call,
-                    args,
-                    ToolEvent::Denied {
-                        reason: Some(t("用户已中断", "Interrupted by the user").to_string()),
-                    },
-                );
-                ApprovalDecision::Cancelled
-            }
+            Waited::Cancelled => ApprovalDecision::Cancelled,
         }
     }
 }
@@ -1326,7 +1380,11 @@ mod tests {
                 tool: Some(Tool::ExecCommand),
             },
         ];
-        backfill_unanswered(&mut history, &calls, "用户已中断，该工具未执行");
+        history.extend(
+            calls
+                .iter()
+                .map(|call| tool_message(&call.id, "用户已中断，该工具未执行")),
+        );
         assert_eq!(history.len(), 3);
         assert_eq!(history[1]["role"], "tool");
         assert_eq!(history[1]["tool_call_id"], "c1");
@@ -1646,8 +1704,12 @@ mod tests {
             },
         ];
         // c1 已执行的输出先回填（归档取消路径的口径）
-        push_tool_message(&mut history, "c1", "已执行的完整捕获");
-        backfill_unanswered(&mut history, &calls[1..], "用户已中断，该工具未执行");
+        history.push(tool_message("c1", "已执行的完整捕获"));
+        history.extend(
+            calls[1..]
+                .iter()
+                .map(|call| tool_message(&call.id, "用户已中断，该工具未执行")),
+        );
         let tool_msgs: Vec<&serde_json::Value> = history[1..]
             .iter()
             .filter(|m| m["role"] == "tool")

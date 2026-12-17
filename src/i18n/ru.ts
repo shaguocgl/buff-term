@@ -729,4 +729,14 @@ export const ru: Dict = {
   "app.closeTabTitle": "Закрыть вкладку",
   "app.closeTabBody": "В этом файле есть несохранённые изменения, которые будут потеряны. Всё равно закрыть?",
   "app.discardClose": "Отменить и закрыть",
+
+  "chat.newConversation": "Новый диалог",
+  "chat.historyTitle": "История диалогов",
+  "chat.noHistory": "Предыдущих диалогов пока нет",
+  "chat.deleteConversation": "Удалить диалог",
+  "chat.deleteConversationTitle": "Удаление диалога",
+  "chat.deleteConversationBody": "Удалить этот диалог и все его сообщения? Это действие нельзя отменить.",
+  "chat.deleteConversationRunning": "Этот диалог всё ещё выполняется; его удаление остановит текущую задачу.",
+  "chat.otherRunning": "На этом хосте выполняется другой диалог",
+  "chat.switchToRunning": "Перейти",
 };

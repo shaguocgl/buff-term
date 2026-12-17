@@ -11,10 +11,11 @@ import {
   agentCancel,
   agentChat,
   agentContinue,
-  agentReset,
+  createConversation,
+  deleteConversation,
   getContextUsage,
-  getHistory,
-  getTaskPlan,
+  getConversationState,
+  listConversations,
   onAiDone,
   onAiError,
   onAiContext,
@@ -27,21 +28,30 @@ import {
 } from '../api';
 import { copyToClipboard } from '../utils/clipboard';
 import { fmtError } from '../utils/errors';
-import { useT, type DictKey, type TFunc } from '../i18n';
+import { localeTag, useI18n, useT, type DictKey, type Lang, type TFunc } from '../i18n';
 import { baseName } from '../utils/remote';
-import type { AiModel, ContextUsage, HistoryEntry, TaskPlan } from '../types';
+import type {
+  AiModel,
+  ContextUsage,
+  ConversationState,
+  ConversationSummary,
+  HistoryEntry,
+  TaskPlan,
+} from '../types';
+import ConfirmModal from './ConfirmModal';
 import Select from './Select';
 import RemoteFilePicker from './RemoteFilePicker';
 import {
+  ClockIcon,
   FileIcon,
   ImageIcon,
   PlusIcon,
-  RefreshIcon,
   SendIcon,
   ShieldIcon,
   SparklesIcon,
   StopIcon,
   TerminalIcon,
+  TrashIcon,
   XIcon,
 } from './Icons';
 import ReactMarkdown from 'react-markdown';
@@ -138,6 +148,31 @@ const RING_C = 2 * Math.PI * RING_R;
 function refPreview(text: string): string {
   const line = text.split('\n').find((l) => l.trim());
   return (line ?? text).trim();
+}
+
+// 历史对话列表的时间展示：今天只显示时分，其余显示月日
+function formatConversationTime(ms: number, lang: Lang): string {
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return '';
+  const now = new Date();
+  const sameDay = d.toDateString() === now.toDateString();
+  try {
+    const locale = localeTag(lang);
+    if (sameDay) {
+      return d.toLocaleTimeString(locale, {
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      });
+    }
+    return d.toLocaleDateString(locale, {
+      month: 'short',
+      day: 'numeric',
+      ...(d.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }),
+    });
+  } catch {
+    return d.toLocaleDateString();
+  }
 }
 
 // ---- 图片附件 ----
@@ -382,7 +417,7 @@ function ChatPanel({
   onModelSwitched,
   onClose,
 }: Props) {
-  const t = useT();
+  const { t, lang } = useI18n();
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
@@ -392,6 +427,22 @@ function ChatPanel({
       (localStorage.getItem('buffterm.permissionMode') as 'all' | 'smart' | 'none') ||
       'smart',
   );
+  // ---- 历史对话 ----
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [conversationId, setConversationId] = useState<string | null>(null);
+  const [convLoading, setConvLoading] = useState(true);
+  const [convMenuOpen, setConvMenuOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<ConversationSummary | null>(null);
+  const [convNotice, setConvNotice] = useState<string | null>(null);
+  const convIdRef = useRef<string | null>(null);
+  const creatingConversationRef = useRef(false);
+  // 快照恢复期间暂存事件，恢复完成后再按当前对话回放，避免切换/重挂载漏掉增量
+  const hydratingRef = useRef(true);
+  const eventBufferRef = useRef<(() => void)[]>([]);
+  // 快照已包含到的实时事件序号：重放序号不大于它的缓冲事件会重复，直接丢弃
+  const hydratedSeqRef = useRef(0);
+  const hydratedRunningRef = useRef(false);
+  const loadSeqRef = useRef(0);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const [nearBottom, setNearBottom] = useState(true);
@@ -400,7 +451,6 @@ function ChatPanel({
   // WebKit 会用「先 compositionend、后 Enter keydown」的顺序确认候选词，
   // 需要额外标记来识别这次回车（见 textarea 的 onKeyDown）
   const justComposedRef = useRef(false);
-  const hasSentRef = useRef(false);
   const lastInsertSeqRef = useRef(0);
   const [plan, setPlan] = useState<TaskPlan | null>(null);
   const [contextUsage, setContextUsage] = useState<ContextUsage | null>(null);
@@ -507,44 +557,308 @@ function ChatPanel({
     [],
   );
 
-  useEffect(() => {
-    let cancelled = false;
-    getHistory(hostId)
-      .then((history) => {
-        if (cancelled) return;
-        // 历史加载返回前用户已经发出新消息时，不要用旧历史覆盖当前对话。
-        if (hasSentRef.current) return;
-        setMessages(historyToMessages(history, nextChatMessageId));
+  const refreshConversations = useCallback(async () => {
+    try {
+      const list = await listConversations(hostId);
+      setConversations((prev) => {
+        const curId = convIdRef.current;
+        const cur = prev.find((conv) => conv.id === curId);
+        // 当前新建的空对话尚未产生消息（后端列表会过滤空对话），本地保留以便高亮；
+        // 后端会列出所有运行中的对话，因此不在列表里说明它没有在运行
+        if (cur && curId && !list.some((conv) => conv.id === curId)) {
+          return [{ ...cur, running: false }, ...list];
+        }
+        return list;
+      });
+    } catch {
+      /* 列表刷新失败不打断当前对话 */
+    }
+  }, [hostId]);
+
+  // 把后端快照恢复成展示消息：含进行中的用户消息、流式正文、待处理工具与轮次确认
+  const applyConversationState = useCallback((state: ConversationState) => {
+    const msgs = historyToMessages(state.history, nextChatMessageId);
+    let activeId: number | null = null;
+    let nextBusy = false;
+    let nextRounds: RoundsPrompt | null = null;
+    if (state.running) {
+      nextBusy = true;
+      let last = msgs[msgs.length - 1];
+      if (!last || last.role !== 'assistant') {
+        last = { id: nextChatMessageId(), role: 'assistant', content: '', tools: [] };
+        msgs.push(last);
+      }
+      activeId = last.id;
+      const live = state.live;
+      if (live) {
+        if (live.streaming) last.content += live.streaming;
+        for (const pending of live.pending_tools) {
+          const tool: ToolView = {
+            id: pending.tool_call_id,
+            name: pending.name,
+            args: pending.args ?? {},
+            state: pending.state === 'request' ? 'request' : 'running',
+            reason: pending.reason ?? undefined,
+            requestedAt:
+              pending.state === 'request' ? pending.requested_at_ms : undefined,
+            timeoutSecs:
+              pending.state === 'request'
+                ? pending.timeout_secs ?? undefined
+                : undefined,
+          };
+          const idx = last.tools.findIndex((item) => item.id === pending.tool_call_id);
+          if (idx >= 0) last.tools[idx] = { ...last.tools[idx], ...tool };
+          else last.tools.push(tool);
+        }
+        if (live.rounds) {
+          nextRounds = {
+            roundsDone: live.rounds.rounds_done,
+            batch: live.rounds.batch,
+            state: 'waiting',
+          };
+        }
+      }
+    }
+    activeAssistantId.current = activeId;
+    hydratedSeqRef.current = state.running ? state.live?.seq ?? 0 : 0;
+    hydratedRunningRef.current = state.running;
+    setMessages(msgs);
+    setBusy(nextBusy);
+    setRoundsPrompt(nextRounds);
+    setPlan(state.plan);
+    setConversations((prev) =>
+      prev.map((conv) =>
+        conv.id === state.id
+          ? { ...conv, title: state.title, running: state.running }
+          : conv,
+      ),
+    );
+  }, []);
+
+  const loadConversation = useCallback(
+    async (id: string) => {
+      const seq = ++loadSeqRef.current;
+      convIdRef.current = id;
+      setConversationId(id);
+      setConvLoading(true);
+      setConvMenuOpen(false);
+      setConvNotice(null);
+      setContextUsage(null);
+      setRoundsPrompt(null);
+      setMessages([]);
+      setBusy(false);
+      setPlan(null);
+      activeAssistantId.current = null;
+      hydratingRef.current = true;
+      hydratedRunningRef.current = false;
+      try {
+        localStorage.setItem(`buffterm.chatConversation.${hostId}`, id);
+      } catch {
+        /* ignore storage errors */
+      }
+      try {
+        const state = await getConversationState(hostId, id);
+        if (seq !== loadSeqRef.current) return;
+        applyConversationState(state);
+      } catch (err) {
+        if (seq !== loadSeqRef.current) return;
+        // 对话已不存在 / 读取失败：清掉当前选择（下次发送会自动新建对话）
+        convIdRef.current = null;
+        setConversationId(null);
         activeAssistantId.current = null;
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [hostId]);
+        setConvNotice(fmtError(err));
+        void refreshConversations();
+      } finally {
+        if (seq === loadSeqRef.current) {
+          setConvLoading(false);
+          hydratingRef.current = false;
+          const pending = eventBufferRef.current;
+          eventBufferRef.current = [];
+          // 快照非运行态时缓冲事件只可能属于已结束的旧循环，丢弃避免陈旧卡片
+          if (hydratedRunningRef.current) {
+            for (const apply of pending) apply();
+          }
+        }
+      }
+    },
+    [hostId, applyConversationState, refreshConversations],
+  );
 
+  // 先注册事件监听，再加载对话快照：
+  // 快照覆盖已发生的内容，此后的事件经缓冲回放，切换/切回时不丢增量。
   useEffect(() => {
-    let cancelled = false;
-    getTaskPlan(hostId)
-      .then((p) => {
-        if (!cancelled) setPlan(p);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
+    let disposed = false;
+    let unsubs: (() => void)[] = [];
+    const dispatch = (apply: () => void) => {
+      if (hydratingRef.current) eventBufferRef.current.push(apply);
+      else apply();
     };
-  }, [hostId]);
+    // 事件按对话 id 路由（对话 id 全局唯一，重新连接后的新会话仍可恢复并接收事件）
+    const matches = (cid: string) => cid === convIdRef.current;
+    // 快照序号去重：序号不大于快照已包含序号的事件属于重复重放
+    const accept = (seq: number) => {
+      if (seq > 0 && seq <= hydratedSeqRef.current) return false;
+      if (seq > hydratedSeqRef.current) hydratedSeqRef.current = seq;
+      return true;
+    };
 
-  // 切换模型/打开对话时，按当前完整历史 + 新模型窗口立即估算用量，
+    const init = async () => {
+      hydratingRef.current = true;
+      try {
+        const list = await listConversations(hostId);
+        if (disposed) return;
+        setConversations(list);
+        let saved: string | null = null;
+        try {
+          saved = localStorage.getItem(`buffterm.chatConversation.${hostId}`);
+        } catch {
+          /* ignore storage errors */
+        }
+        let target = list.find((conv) => conv.id === saved)?.id ?? list[0]?.id ?? null;
+        if (!target) {
+          // 还没有任何对话：不预先创建空记录，等首次发送再新建
+          hydratingRef.current = false;
+          eventBufferRef.current = [];
+          setConvLoading(false);
+          return;
+        }
+        await loadConversation(target);
+      } catch (err) {
+        if (disposed) return;
+        hydratingRef.current = false;
+        eventBufferRef.current = [];
+        setConvLoading(false);
+        setConvNotice(fmtError(err));
+      }
+    };
+
+    (async () => {
+      try {
+        const subs = await Promise.all([
+          onAiStream((_sid, cid, delta, seq) => {
+            dispatch(() => {
+              if (!matches(cid) || !accept(seq)) return;
+              updateLastAssistant((m) => ({ ...m, content: m.content + delta }));
+            });
+          }),
+          onAiTool((p) => {
+            dispatch(() => {
+              if (!matches(p.conversation_id) || !accept(p.seq)) return;
+              updateLastAssistant((m) => {
+                const tools = [...m.tools];
+                const idx = tools.findIndex((item) => item.id === p.tool_call_id);
+                const prev = idx >= 0 ? tools[idx] : undefined;
+                const tool: ToolView = {
+                  id: p.tool_call_id,
+                  name: p.name,
+                  args: p.args,
+                  state: p.state,
+                  output: p.output ?? undefined,
+                  reason: p.reason ?? prev?.reason,
+                  requestedAt: p.state === 'request' ? Date.now() : prev?.requestedAt,
+                  timeoutSecs:
+                    p.state === 'request' ? p.timeout_secs ?? undefined : prev?.timeoutSecs,
+                };
+                if (idx >= 0) tools[idx] = tool;
+                else tools.push(tool);
+                return { ...m, tools };
+              });
+            });
+          }),
+          onAiDone((_sid, cid) => {
+            dispatch(() => {
+              if (matches(cid)) setBusy(false);
+              // 同主机其他对话结束也要刷新列表里的运行标记
+              refreshConversations();
+            });
+          }),
+          onAiError((_sid, cid, message) => {
+            dispatch(() => {
+              if (matches(cid)) {
+                updateLastAssistant((m) => ({ ...m, error: message }));
+                setBusy(false);
+              }
+              refreshConversations();
+            });
+          }),
+          onAiPlan((payload) => {
+            dispatch(() => {
+              if (!matches(payload.conversation_id)) return;
+              if (!accept(payload.seq)) return;
+              setPlan(payload.plan);
+            });
+          }),
+          onAiRoundsExhausted((payload) => {
+            dispatch(() => {
+              if (!matches(payload.conversation_id)) return;
+              if (!accept(payload.seq)) return;
+              setRoundsPrompt({
+                roundsDone: payload.rounds_done,
+                batch: payload.batch,
+                state: 'waiting',
+              });
+            });
+          }),
+          onAiRoundsResolved((payload) => {
+            dispatch(() => {
+              if (!matches(payload.conversation_id)) return;
+              if (!accept(payload.seq)) return;
+              setRoundsPrompt((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      state: payload.continued ? 'continued' : 'stopped',
+                      timedOut: payload.timed_out,
+                    }
+                  : prev,
+              );
+            });
+          }),
+          onAiContext((payload) => {
+            dispatch(() => {
+              if (!matches(payload.conversation_id)) return;
+              setContextUsage(payload);
+            });
+          }),
+        ]);
+        if (disposed) {
+          subs.forEach((fn) => fn());
+          return;
+        }
+        unsubs = subs;
+        await init();
+      } catch (err) {
+        if (!disposed) {
+          hydratingRef.current = false;
+          eventBufferRef.current = [];
+          setConvLoading(false);
+          setConvNotice(fmtError(err));
+        }
+      }
+    })();
+
+    return () => {
+      disposed = true;
+      loadSeqRef.current += 1;
+      hydratingRef.current = true;
+      eventBufferRef.current = [];
+      unsubs.forEach((fn) => fn());
+      // 注意：不在这里调用 agentCancel —— 面板隐藏/切换/切回不应中断运行中的 AI 会话，
+      // 仅在用户点击「停止」按钮时取消；再次打开时由快照恢复进行中的内容
+    };
+  }, [sessionId, hostId, updateLastAssistant, loadConversation, refreshConversations]);
+
+  // 切换模型/对话时，按该对话当前完整历史 + 新模型窗口立即估算用量，
   // 而不是等下一轮对话；下一轮真实 ai:context 事件会用实测值覆盖它。
   useEffect(() => {
-    if (currentWindow <= 0) {
+    if (!conversationId || convLoading || currentWindow <= 0) {
       setContextUsage(null);
       return;
     }
     let cancelled = false;
     getContextUsage(
       hostId,
+      conversationId,
       sessionId,
       currentWindow,
       currentModel?.model ?? '',
@@ -556,6 +870,7 @@ function ChatPanel({
         if (cancelled) return;
         setContextUsage({
           session_id: sessionId,
+          conversation_id: conversationId,
           used_tokens: 0,
           history_tokens: 0,
           budget_tokens: Math.round(currentWindow * 0.7),
@@ -570,7 +885,7 @@ function ChatPanel({
     return () => {
       cancelled = true;
     };
-  }, [hostId, sessionId, currentWindow, currentModel?.model]);
+  }, [hostId, conversationId, sessionId, currentWindow, currentModel?.model, convLoading]);
 
   // 终端「问 AI」：把选中内容作为一条引用卡片挂到输入框上方，
   // 并把焦点移到输入框，方便用户接着补充问题。
@@ -594,134 +909,6 @@ function ChatPanel({
     requestAnimationFrame(() => inputRef.current?.focus());
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
-    let unStream: (() => void) | undefined;
-    let unTool: (() => void) | undefined;
-    let unDone: (() => void) | undefined;
-    let unError: (() => void) | undefined;
-    let unPlan: (() => void) | undefined;
-    let unContext: (() => void) | undefined;
-    let unRoundsExhausted: (() => void) | undefined;
-    let unRoundsResolved: (() => void) | undefined;
-
-    onAiStream((sid, delta) => {
-        if (sid !== sessionId) return;
-        updateLastAssistant((m) => ({ ...m, content: m.content + delta }));
-      })
-      .then((fn) => {
-        if (cancelled) fn();
-        else unStream = fn;
-      });
-
-    onAiTool((p) => {
-        if (p.session_id !== sessionId) return;
-        updateLastAssistant((m) => {
-          const tools = [...m.tools];
-          const idx = tools.findIndex((t) => t.id === p.tool_call_id);
-          const prev = idx >= 0 ? tools[idx] : undefined;
-          const tool: ToolView = {
-            id: p.tool_call_id,
-            name: p.name,
-            args: p.args,
-            state: p.state,
-            output: p.output ?? undefined,
-            reason: p.reason ?? prev?.reason,
-            requestedAt: p.state === 'request' ? Date.now() : prev?.requestedAt,
-            timeoutSecs:
-              p.state === 'request' ? p.timeout_secs ?? undefined : prev?.timeoutSecs,
-          };
-          if (idx >= 0) tools[idx] = tool;
-          else tools.push(tool);
-          return { ...m, tools };
-        });
-      })
-      .then((fn) => {
-        if (cancelled) fn();
-        else unTool = fn;
-      });
-
-    onAiDone((sid) => {
-        if (sid === sessionId) setBusy(false);
-      })
-      .then((fn) => {
-        if (cancelled) fn();
-        else unDone = fn;
-      });
-
-    onAiError((sid, message) => {
-        if (sid !== sessionId) return;
-        updateLastAssistant((m) => ({ ...m, error: message }));
-        setBusy(false);
-      })
-      .then((fn) => {
-        if (cancelled) fn();
-        else unError = fn;
-      });
-
-    onAiPlan((payload) => {
-        if (payload.session_id !== sessionId) return;
-        setPlan(payload.plan);
-      })
-      .then((fn) => {
-        if (cancelled) fn();
-        else unPlan = fn;
-      });
-
-    onAiRoundsExhausted((payload) => {
-        if (payload.session_id !== sessionId) return;
-        setRoundsPrompt({
-          roundsDone: payload.rounds_done,
-          batch: payload.batch,
-          state: 'waiting',
-        });
-      })
-      .then((fn) => {
-        if (cancelled) fn();
-        else unRoundsExhausted = fn;
-      });
-
-    onAiRoundsResolved((payload) => {
-        if (payload.session_id !== sessionId) return;
-        setRoundsPrompt((prev) =>
-          prev
-            ? {
-                ...prev,
-                state: payload.continued ? 'continued' : 'stopped',
-                timedOut: payload.timed_out,
-              }
-            : prev,
-        );
-      })
-      .then((fn) => {
-        if (cancelled) fn();
-        else unRoundsResolved = fn;
-      });
-
-    onAiContext((payload) => {
-        if (payload.session_id !== sessionId) return;
-        setContextUsage(payload);
-      })
-      .then((fn) => {
-        if (cancelled) fn();
-        else unContext = fn;
-      });
-
-    return () => {
-      cancelled = true;
-      unStream?.();
-      unTool?.();
-      unDone?.();
-      unError?.();
-      unPlan?.();
-      unContext?.();
-      unRoundsExhausted?.();
-      unRoundsResolved?.();
-      // 注意：不在这里调用 agentCancel —— 面板隐藏/切换不应中断运行中的 AI 会话，
-      // 仅在用户点击「停止」按钮时取消（后端会话结束前事件照常收，重开面板可看历史）
-    };
-  }, [sessionId, updateLastAssistant]);
-
   // 流式输出时仅当用户本来就停在底部才自动跟随，避免上翻阅读被拽回
   useEffect(() => {
     const el = scrollRef.current;
@@ -735,7 +922,8 @@ function ChatPanel({
     if (
       (!text && refs.length === 0 && imgs.length === 0) ||
       busy ||
-      !providerConfigured
+      !providerConfigured ||
+      convLoading
     )
       return;
     // 引用统一放在问题之后：文件引用给出路径（交由模型用 read_file 读取），
@@ -767,22 +955,150 @@ function ChatPanel({
       content: '',
       tools: [],
     };
-    activeAssistantId.current = assistantMsg.id;
-    hasSentRef.current = true;
-    setMessages((prev) => [...prev, userMsg, assistantMsg]);
-    setInput('');
-    setReferences([]);
-    setImages([]);
-    setRoundsPrompt(null);
-    setBusy(true);
-    agentChat(sessionId, payload, permissionMode, imgs).catch((err) => {
-      updateLastAssistant((m) => ({ ...m, error: fmtError(err) }));
-      setBusy(false);
-    });
+    // 乐观更新历史列表：首条消息立即显示标题，运行状态点亮
+    const optimisticTitle =
+      payload
+        .split('\n')
+        .map((line) => line.trim())
+        .find(Boolean)
+        ?.slice(0, 48) ?? '';
+
+    const startSend = (convId: string) => {
+      activeAssistantId.current = assistantMsg.id;
+      // 新的运行循环序号从 1 重新开始，重置去重游标
+      hydratedSeqRef.current = 0;
+      hydratedRunningRef.current = true;
+      setMessages((prev) => [...prev, userMsg, assistantMsg]);
+      setInput('');
+      setReferences([]);
+      setImages([]);
+      setRoundsPrompt(null);
+      setConvNotice(null);
+      setBusy(true);
+      setConversations((prev) =>
+        prev.map((conv) =>
+          conv.id === convId
+            ? {
+                ...conv,
+                title: conv.title || optimisticTitle,
+                running: true,
+                updated_at: Date.now(),
+              }
+            : conv,
+        ),
+      );
+      agentChat(sessionId, convId, payload, permissionMode, imgs)
+        .then(() => {
+          refreshConversations();
+        })
+        .catch((err) => {
+          updateLastAssistant((m) => ({ ...m, error: fmtError(err) }));
+          setBusy(false);
+          refreshConversations();
+        });
+    };
+
+    if (conversationId) {
+      startSend(conversationId);
+      return;
+    }
+    // 当前主机还没有对话：首次发送时新建对话，创建成功后再发出
+    if (creatingConversationRef.current) return;
+    creatingConversationRef.current = true;
+    setConvLoading(true);
+    createConversation(hostId)
+      .then((created) => {
+        convIdRef.current = created.id;
+        setConversationId(created.id);
+        setConversations((prev) => [
+          created,
+          ...prev.filter((conv) => conv.id !== created.id),
+        ]);
+        try {
+          localStorage.setItem(`buffterm.chatConversation.${hostId}`, created.id);
+        } catch {
+          /* ignore storage errors */
+        }
+        setConvLoading(false);
+        startSend(created.id);
+      })
+      .catch((err) => {
+        setConvLoading(false);
+        setConvNotice(fmtError(err));
+      })
+      .finally(() => {
+        creatingConversationRef.current = false;
+      });
   };
 
+  const switchConversation = useCallback(
+    async (id: string) => {
+      setConvMenuOpen(false);
+      if (id === convIdRef.current) return;
+      // 切换对话时清空未发送的草稿引用，避免误发到另一个对话
+      setInput('');
+      setReferences([]);
+      setImages([]);
+      await loadConversation(id);
+      refreshConversations();
+    },
+    [loadConversation, refreshConversations],
+  );
+
+  const handleNewConversation = useCallback(async () => {
+    setConvMenuOpen(false);
+    if (convLoading) return;
+    // 还没有当前对话，或当前就是空白且未运行的对话时无需再建
+    if (!conversationId || (messages.length === 0 && !busy)) return;
+    setConvNotice(null);
+    try {
+      const created = await createConversation(hostId);
+      setInput('');
+      setReferences([]);
+      setImages([]);
+      setConversations((prev) => [
+        created,
+        ...prev.filter((conv) => conv.id !== created.id),
+      ]);
+      await loadConversation(created.id);
+    } catch (err) {
+      setConvNotice(fmtError(err));
+    }
+  }, [convLoading, conversationId, messages.length, busy, hostId, loadConversation]);
+
+  const handleDeleteConversation = useCallback(
+    async (target: ConversationSummary) => {
+      setDeleteTarget(null);
+      setConvNotice(null);
+      try {
+        await deleteConversation(hostId, target.id);
+        setConversations((prev) => prev.filter((conv) => conv.id !== target.id));
+        if (target.id === convIdRef.current) {
+          const remaining = conversations.filter((conv) => conv.id !== target.id);
+          const next = remaining[0];
+          setInput('');
+          setReferences([]);
+          setImages([]);
+          if (next) {
+            await loadConversation(next.id);
+          } else {
+            const created = await createConversation(hostId);
+            setConversations([created]);
+            await loadConversation(created.id);
+          }
+        }
+        refreshConversations();
+      } catch (err) {
+        setConvNotice(fmtError(err));
+      }
+    },
+    [hostId, conversations, loadConversation, refreshConversations],
+  );
+
   const handleApprove = (toolCallId: string, allow: boolean) => {
-    agentApprove(sessionId, toolCallId, allow).catch((err) => {
+    const convId = convIdRef.current;
+    if (!convId) return;
+    agentApprove(convId, toolCallId, allow).catch((err) => {
       updateLastAssistant((m) => ({ ...m, error: fmtError(err) }));
     });
   };
@@ -792,11 +1108,18 @@ function ChatPanel({
     setRoundsPrompt((prev) =>
       prev ? { ...prev, state: allow ? 'continued' : 'stopped' } : prev,
     );
-    agentContinue(sessionId, allow).catch((err) => {
+    const convId = convIdRef.current;
+    if (!convId) return;
+    agentContinue(convId, allow).catch((err) => {
       updateLastAssistant((m) => ({ ...m, error: fmtError(err) }));
       setBusy(false);
     });
   };
+
+  // 同主机另一个对话正在运行（当前对话空闲时给出提示并可一键切换）
+  const runningElsewhere =
+    conversations.find((conv) => conv.running && conv.id !== conversationId) ??
+    null;
 
   const renderTool = (tool: ToolView) => (
     <div className={`tool-card tool-${tool.state}`} key={tool.id}>
@@ -850,6 +1173,7 @@ function ChatPanel({
   );
 
   return (
+    <>
     <aside
       className="chat-panel"
       style={{
@@ -872,26 +1196,91 @@ function ChatPanel({
         <div className="chat-header-actions">
           <button
             className="icon-btn"
-            title={t('chat.clearTitle')}
+            title={t('chat.newConversation')}
+            onClick={() => void handleNewConversation()}
+            disabled={convLoading}
+          >
+            <PlusIcon size={15} />
+          </button>
+          <button
+            className={`icon-btn${convMenuOpen ? ' active' : ''}`}
+            title={t('chat.historyTitle')}
             onClick={() => {
-              // 后端 agent_reset 会同时停止运行中的循环并清空历史
-              agentReset(hostId).catch(() => {});
-              setMessages([]);
-              activeAssistantId.current = null;
-              hasSentRef.current = false;
-              setBusy(false);
-              setPlan(null);
-              setContextUsage(null);
-              setReferences([]);
+              setConvMenuOpen((open) => {
+                const next = !open;
+                if (next) void refreshConversations();
+                return next;
+              });
             }}
           >
-            <RefreshIcon size={15} />
+            <ClockIcon size={15} />
           </button>
           <button className="icon-btn" title={t('chat.closeTitle')} onClick={onClose}>
             <XIcon size={15} />
           </button>
         </div>
       </div>
+
+      {convMenuOpen && (
+        <>
+          <div
+            className="chat-history-backdrop"
+            onClick={() => setConvMenuOpen(false)}
+          />
+          <div className="chat-history-menu" role="menu">
+            <div className="chat-history-head">
+              <span>{t('chat.historyTitle')}</span>
+            </div>
+            <div className="chat-history-list">
+              {conversations.length === 0 ? (
+                <div className="chat-history-empty">{t('chat.noHistory')}</div>
+              ) : (
+                conversations.map((conv) => (
+                  <div
+                    key={conv.id}
+                    className={`chat-history-item${
+                      conv.id === conversationId ? ' active' : ''
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      className="chat-history-open"
+                      title={conv.title || t('chat.newConversation')}
+                      onClick={() => void switchConversation(conv.id)}
+                    >
+                      <span className="chat-history-title">
+                        {conv.running && (
+                          <span
+                            className="chat-history-running"
+                            title={t('chat.toolStateRunning')}
+                          />
+                        )}
+                        <span className="chat-history-title-text">
+                          {conv.title || t('chat.newConversation')}
+                        </span>
+                      </span>
+                      <span className="chat-history-time">
+                        {formatConversationTime(conv.updated_at, lang)}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="chat-history-del"
+                      title={t('chat.deleteConversation')}
+                      onClick={() => {
+                        setConvMenuOpen(false);
+                        setDeleteTarget(conv);
+                      }}
+                    >
+                      <TrashIcon size={13} />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </>
+      )}
 
       <div className="chat-messages" ref={scrollRef} onScroll={handleScroll}>
         {plan && (
@@ -963,7 +1352,7 @@ function ChatPanel({
           </div>
         )}
 
-        {messages.length === 0 && (
+        {!convLoading && messages.length === 0 && (
           <div className="chat-empty">
             <SparklesIcon size={26} />
             <p>{t('chat.emptyTitle')}</p>
@@ -1067,6 +1456,19 @@ function ChatPanel({
             <span>{t('chat.noConfig')}</span>
             <button className="btn secondary small" onClick={onOpenConfig}>
               {t('chat.goConfig')}
+            </button>
+          </div>
+        )}
+        {convNotice && <div className="chat-conv-notice">{convNotice}</div>}
+        {runningElsewhere && !busy && (
+          <div className="chat-other-running">
+            <span>{t('chat.otherRunning')}</span>
+            <button
+              type="button"
+              className="btn ghost small"
+              onClick={() => void switchConversation(runningElsewhere.id)}
+            >
+              {t('chat.switchToRunning')}
             </button>
           </div>
         )}
@@ -1183,7 +1585,7 @@ function ChatPanel({
                   : t('chat.inputPlaceholderNoConfig')
               }
               rows={2}
-              disabled={!providerConfigured}
+              disabled={!providerConfigured || convLoading}
             />
             {providerConfigured && !input && (
               <span className="chat-input-hint">{t('chat.inputHint')}</span>
@@ -1195,7 +1597,8 @@ function ChatPanel({
                 title={t('chat.stopTitle')}
                 onClick={() => {
                   setBusy(false);
-                  agentCancel(sessionId).catch(() => {});
+                  const convId = convIdRef.current;
+                  if (convId) agentCancel(convId).catch(() => {});
                 }}
               >
                 <StopIcon size={16} />
@@ -1207,6 +1610,7 @@ function ChatPanel({
                 onClick={handleSend}
                 disabled={
                   !providerConfigured ||
+                  convLoading ||
                   (!input.trim() &&
                     references.length === 0 &&
                     images.length === 0)
@@ -1371,6 +1775,21 @@ function ChatPanel({
         />
       )}
     </aside>
+    {deleteTarget && (
+      <ConfirmModal
+        title={t('chat.deleteConversationTitle')}
+        body={
+          deleteTarget.running
+            ? `${t('chat.deleteConversationBody')} ${t('chat.deleteConversationRunning')}`
+            : t('chat.deleteConversationBody')
+        }
+        confirmText={t('common.delete')}
+        danger
+        onConfirm={() => void handleDeleteConversation(deleteTarget)}
+        onCancel={() => setDeleteTarget(null)}
+      />
+    )}
+    </>
   );
 }
 

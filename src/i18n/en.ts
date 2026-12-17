@@ -860,4 +860,14 @@ export const en: Dict = {
   'app.closeTabBody':
     'This file has unsaved changes that will be lost. Close it anyway?',
   'app.discardClose': 'Discard & close',
+
+  'chat.newConversation': 'New conversation',
+  'chat.historyTitle': 'Conversation history',
+  'chat.noHistory': 'No past conversations yet',
+  'chat.deleteConversation': 'Delete conversation',
+  'chat.deleteConversationTitle': 'Delete conversation',
+  'chat.deleteConversationBody': 'Delete this conversation and all its messages? This cannot be undone.',
+  'chat.deleteConversationRunning': 'This conversation is still running; deleting it will stop the current task.',
+  'chat.otherRunning': 'Another conversation is running on this host',
+  'chat.switchToRunning': 'Switch',
 };

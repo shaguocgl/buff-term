@@ -195,6 +195,10 @@ pub async fn update_host(
         inspections.cancel_for_host(&host.id);
         remediations.cancel_for_host(&host.id);
         agents.reset_host(&host.id);
+        // 旧服务器的持久化对话不再适用于新连接，连同数据库记录一并清空
+        if let Err(e) = db.delete_ai_conversations_for_host(&host.id) {
+            log::warn!("[hosts] clear AI conversations for {} failed: {e}", host.id);
+        }
         transfers.cancel_for_host(&host.id);
         sftp_sessions.drop_host(&host.id);
         russh.drop_host(&host.id);

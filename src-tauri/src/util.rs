@@ -11,6 +11,14 @@ pub fn now() -> u64 {
         .unwrap_or(0)
 }
 
+/// 当前 Unix 时间戳（毫秒）：对话列表排序/展示用，避免同一秒内多条记录无法区分。
+pub fn now_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 /// 短字段截断（审计摘要、巡检摘要等），超长用省略号结尾。
 pub fn truncate(s: &str, max: usize) -> String {
     let chars: Vec<char> = s.chars().collect();

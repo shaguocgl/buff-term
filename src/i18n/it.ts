@@ -729,4 +729,14 @@ export const it: Dict = {
   "app.closeTabTitle": "Chiudi scheda",
   "app.closeTabBody": "Questo file ha modifiche non salvate che andranno perse. Chiuderlo comunque?",
   "app.discardClose": "Scarta e chiudi",
+
+  "chat.newConversation": "Nuova conversazione",
+  "chat.historyTitle": "Cronologia conversazioni",
+  "chat.noHistory": "Nessuna conversazione precedente",
+  "chat.deleteConversation": "Elimina conversazione",
+  "chat.deleteConversationTitle": "Eliminare la conversazione",
+  "chat.deleteConversationBody": "Eliminare questa conversazione e tutti i suoi messaggi? L'operazione non può essere annullata.",
+  "chat.deleteConversationRunning": "Questa conversazione è ancora in corso; eliminarla interromperà l'attività corrente.",
+  "chat.otherRunning": "Un'altra conversazione è in esecuzione su questo host",
+  "chat.switchToRunning": "Passa",
 };

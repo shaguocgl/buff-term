@@ -729,4 +729,14 @@ export const de: Dict = {
   "app.closeTabTitle": "Tab schließen",
   "app.closeTabBody": "Diese Datei hat ungespeicherte Änderungen, die verloren gehen. Trotzdem schließen?",
   "app.discardClose": "Verwerfen & schließen",
+
+  "chat.newConversation": "Neue Unterhaltung",
+  "chat.historyTitle": "Unterhaltungsverlauf",
+  "chat.noHistory": "Noch keine früheren Unterhaltungen",
+  "chat.deleteConversation": "Unterhaltung löschen",
+  "chat.deleteConversationTitle": "Unterhaltung löschen",
+  "chat.deleteConversationBody": "Diese Unterhaltung und alle ihre Nachrichten löschen? Dies kann nicht rückgängig gemacht werden.",
+  "chat.deleteConversationRunning": "Diese Unterhaltung läuft noch; beim Löschen wird die aktuelle Aufgabe gestoppt.",
+  "chat.otherRunning": "Auf diesem Host läuft eine andere Unterhaltung",
+  "chat.switchToRunning": "Wechseln",
 };

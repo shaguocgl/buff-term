@@ -729,4 +729,14 @@ export const ja: Dict = {
   "app.closeTabTitle": "タブを閉じる",
   "app.closeTabBody": "このファイルには保存されていない変更が含まれており、変更は失われます。とにかく閉じますか？",
   "app.discardClose": "破棄して閉じる",
+
+  "chat.newConversation": "新しい会話",
+  "chat.historyTitle": "会話履歴",
+  "chat.noHistory": "会話履歴はまだありません",
+  "chat.deleteConversation": "会話を削除",
+  "chat.deleteConversationTitle": "会話の削除",
+  "chat.deleteConversationBody": "この会話とすべてのメッセージを削除しますか？この操作は元に戻せません。",
+  "chat.deleteConversationRunning": "この会話はまだ実行中です。削除すると現在のタスクが停止します。",
+  "chat.otherRunning": "このホストでは別の会話が実行中です",
+  "chat.switchToRunning": "切り替える",
 };

@@ -813,6 +813,16 @@ export const zh = {
   'app.closeTabTitle': '关闭标签',
   'app.closeTabBody': '该文件有未保存的改动，关闭后这些改动将丢失。确定关闭吗？',
   'app.discardClose': '丢弃并关闭',
+
+  'chat.newConversation': '新建对话',
+  'chat.historyTitle': '历史对话',
+  'chat.noHistory': '暂无历史对话',
+  'chat.deleteConversation': '删除对话',
+  'chat.deleteConversationTitle': '删除对话',
+  'chat.deleteConversationBody': '确定删除该对话及其全部消息吗？此操作不可恢复。',
+  'chat.deleteConversationRunning': '该对话仍在进行中，删除会同时停止当前任务。',
+  'chat.otherRunning': '该主机有另一个对话正在运行',
+  'chat.switchToRunning': '切换过去',
 };
 
 /** 字典类型：en.ts 必须实现完全相同的键集合（漏键 / 多键都会在编译期报错） */

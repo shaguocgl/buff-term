@@ -40,6 +40,9 @@ pub enum CompressionStrategy {
 #[derive(Debug, Clone, Serialize)]
 pub struct ContextUsage {
     pub session_id: u32,
+    /// 所属对话 id（事件路由用；空串表示尚未绑定对话的估算场景）
+    #[serde(default)]
+    pub conversation_id: String,
     /// 本次真正发送给模型的视图估算（含压缩后）。
     pub used_tokens: usize,
     /// 当前完整 canonical history 的估算（未压缩），用于解释“历史已经有多大”。
@@ -772,6 +775,7 @@ pub(crate) fn build_context_view(
                  warning: Option<String>| {
         ContextUsage {
             session_id,
+            conversation_id: String::new(),
             used_tokens,
             history_tokens: full_history_tokens,
             budget_tokens: input_budget,

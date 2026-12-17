@@ -729,4 +729,14 @@ export const zhTW: Dict = {
   "app.closeTabTitle": "關閉標籤",
   "app.closeTabBody": "該檔案有未儲存的改動，關閉後這些改動將丟失。確定關閉嗎？",
   "app.discardClose": "丟棄並關閉",
+
+  "chat.newConversation": "新增對話",
+  "chat.historyTitle": "歷史對話",
+  "chat.noHistory": "尚無歷史對話",
+  "chat.deleteConversation": "刪除對話",
+  "chat.deleteConversationTitle": "刪除對話",
+  "chat.deleteConversationBody": "確定刪除該對話及其全部訊息嗎？此操作無法復原。",
+  "chat.deleteConversationRunning": "該對話仍在進行中，刪除會同時停止目前任務。",
+  "chat.otherRunning": "該主機有另一個對話正在執行",
+  "chat.switchToRunning": "切換過去",
 };

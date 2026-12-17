@@ -729,4 +729,14 @@ export const fr: Dict = {
   "app.closeTabTitle": "Fermer l'onglet",
   "app.closeTabBody": "Ce fichier contient des modifications non enregistrées qui seront perdues. Le fermer quand même ?",
   "app.discardClose": "Abandonner et fermer",
+
+  "chat.newConversation": "Nouvelle conversation",
+  "chat.historyTitle": "Historique des conversations",
+  "chat.noHistory": "Aucune conversation précédente",
+  "chat.deleteConversation": "Supprimer la conversation",
+  "chat.deleteConversationTitle": "Supprimer la conversation",
+  "chat.deleteConversationBody": "Supprimer cette conversation et tous ses messages ? Cette action est irréversible.",
+  "chat.deleteConversationRunning": "Cette conversation est toujours en cours ; la supprimer arrêtera la tâche actuelle.",
+  "chat.otherRunning": "Une autre conversation est en cours sur cet hôte",
+  "chat.switchToRunning": "Basculer",
 };

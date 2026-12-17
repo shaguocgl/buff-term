@@ -729,4 +729,14 @@ export const ar: Dict = {
   "app.closeTabTitle": "إغلاق التبويب",
   "app.closeTabBody": "يحتوي هذا الملف على تغييرات غير محفوظة ستُفقد. هل تريد إغلاقه على أي حال؟",
   "app.discardClose": "تجاهل وإغلاق",
+
+  "chat.newConversation": "محادثة جديدة",
+  "chat.historyTitle": "سجل المحادثات",
+  "chat.noHistory": "لا توجد محادثات سابقة بعد",
+  "chat.deleteConversation": "حذف المحادثة",
+  "chat.deleteConversationTitle": "حذف المحادثة",
+  "chat.deleteConversationBody": "هل تريد حذف هذه المحادثة وجميع رسائلها؟ لا يمكن التراجع عن هذا الإجراء.",
+  "chat.deleteConversationRunning": "ما زالت هذه المحادثة قيد التشغيل؛ سيؤدي حذفها إلى إيقاف المهمة الحالية.",
+  "chat.otherRunning": "هناك محادثة أخرى قيد التشغيل على هذا المضيف",
+  "chat.switchToRunning": "التبديل",
 };

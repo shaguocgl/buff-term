@@ -50,7 +50,8 @@ pub(crate) struct StructuredSummary {
 }
 
 /// A checkpoint that passed every validation rule: it covers the history prefix [0, through_round).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub(crate) struct SummaryCheckpoint {
     /// Exclusive upper bound of the covered history prefix
     pub through_round: usize,
@@ -59,7 +60,8 @@ pub(crate) struct SummaryCheckpoint {
 }
 
 /// Per-conversation compaction memory; cleared when the conversation resets.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub(crate) struct ContextMemory {
     /// Rounds [0, compacted_through) are folded out of the sending view.
     /// Advanced even when summarization falls back to extractive digests, so

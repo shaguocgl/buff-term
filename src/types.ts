@@ -123,6 +123,8 @@ export type CompressionStrategy =
 /** 每次模型调用前的上下文用量与压缩状态。 */
 export interface ContextUsage {
   session_id: number;
+  /** 所属对话 id（事件路由用） */
+  conversation_id: string;
   /** 本次真正发送给模型的视图估算（含压缩后） */
   used_tokens: number;
   /** 当前完整历史（未压缩）的估算，用于说明“历史已经有多大” */
@@ -604,4 +606,56 @@ export interface HistoryEntry {
   images?: string[];
   tool_calls?: HistoryToolCall[];
   tool_call_id?: string;
+}
+
+/** 历史对话列表项 */
+export interface ConversationSummary {
+  id: string;
+  host_id: string;
+  title: string;
+  /** 毫秒时间戳 */
+  created_at: number;
+  /** 毫秒时间戳 */
+  updated_at: number;
+  /** 该对话是否正在运行 */
+  running: boolean;
+}
+
+/** 运行中对话里等待审批 / 执行中的工具卡片快照 */
+export interface PendingToolView {
+  tool_call_id: string;
+  name: string;
+  args: Record<string, unknown>;
+  state: 'request' | 'running';
+  reason?: string | null;
+  timeout_secs?: number | null;
+  /** 请求审批时刻（毫秒），用于恢复倒计时 */
+  requested_at_ms: number;
+}
+
+/** 轮次上限等待继续确认的快照 */
+export interface LiveRoundsView {
+  rounds_done: number;
+  batch: number;
+  timeout_secs: number;
+}
+
+/** 运行中对话的实时快照（流式正文 / 待处理工具 / 轮次确认） */
+export interface LiveSnapshot {
+  /** 快照包含到的实时事件序号（前端丢弃序号不大于它的事件，避免与缓冲事件重复） */
+  seq: number;
+  streaming: string;
+  pending_tools: PendingToolView[];
+  rounds: LiveRoundsView | null;
+}
+
+/** 打开 / 切回某个对话时返回的完整视图 */
+export interface ConversationState {
+  id: string;
+  host_id: string;
+  title: string;
+  history: HistoryEntry[];
+  plan: TaskPlan | null;
+  running: boolean;
+  live: LiveSnapshot | null;
 }

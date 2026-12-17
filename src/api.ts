@@ -11,7 +11,8 @@ import type {
   AlertSettings,
   AuditLog,
   ContextUsage,
-  HistoryEntry,
+  ConversationState,
+  ConversationSummary,
   Host,
   HostInput,
   ImportResult,
@@ -426,6 +427,7 @@ export const listRemoteAiModels = (p: {
 
 export const agentChat = (
   sessionId: number,
+  conversationId: string,
   message: string,
   permissionMode: 'all' | 'smart' | 'none',
   /** 随消息附带的图片（data URL），仅视觉模型可用 */
@@ -433,30 +435,38 @@ export const agentChat = (
 ) =>
   invoke<void>('agent_chat', {
     sessionId,
+    conversationId,
     message,
     permissionMode,
     images,
   });
-export const agentApprove = (sessionId: number, toolCallId: string, allow: boolean) =>
-  invoke<void>('agent_approve', { sessionId, toolCallId, allow });
-export const agentContinue = (sessionId: number, allow: boolean) =>
-  invoke<void>('agent_continue', { sessionId, allow });
-export const agentCancel = (sessionId: number) =>
-  invoke<void>('agent_cancel', { sessionId });
-export const agentReset = (hostId: string) =>
-  invoke<void>('agent_reset', { hostId });
-export const getHistory = (hostId: string) =>
-  invoke<HistoryEntry[]>('get_history', { hostId });
-export const getTaskPlan = (hostId: string) =>
-  invoke<TaskPlan | null>('get_task_plan', { hostId });
+export const agentApprove = (
+  conversationId: string,
+  toolCallId: string,
+  allow: boolean,
+) => invoke<void>('agent_approve', { conversationId, toolCallId, allow });
+export const agentContinue = (conversationId: string, allow: boolean) =>
+  invoke<void>('agent_continue', { conversationId, allow });
+export const agentCancel = (conversationId: string) =>
+  invoke<void>('agent_cancel', { conversationId });
+export const listConversations = (hostId: string) =>
+  invoke<ConversationSummary[]>('list_conversations', { hostId });
+export const createConversation = (hostId: string) =>
+  invoke<ConversationSummary>('create_conversation', { hostId });
+export const deleteConversation = (hostId: string, conversationId: string) =>
+  invoke<void>('delete_conversation', { hostId, conversationId });
+export const getConversationState = (hostId: string, conversationId: string) =>
+  invoke<ConversationState>('get_conversation_state', { hostId, conversationId });
 export const getContextUsage = (
   hostId: string,
+  conversationId: string,
   sessionId: number,
   contextWindow: number,
   model: string,
 ) =>
   invoke<ContextUsage>('get_context_usage', {
     hostId,
+    conversationId,
     sessionId,
     contextWindow,
     model,
@@ -464,11 +474,16 @@ export const getContextUsage = (
 
 export interface AiStreamPayload {
   session_id: number;
+  conversation_id: string;
+  /** 实时事件序号（快照去重用） */
+  seq: number;
   delta: string;
 }
 
 export interface AiToolPayload {
   session_id: number;
+  conversation_id: string;
+  seq: number;
   tool_call_id: string;
   name: string;
   args: Record<string, unknown>;
@@ -482,20 +497,26 @@ export interface AiToolPayload {
 
 export interface AiDonePayload {
   session_id: number;
+  conversation_id: string;
 }
 
 export interface AiErrorPayload {
   session_id: number;
+  conversation_id: string;
   message: string;
 }
 
 export interface AiPlanPayload {
   session_id: number;
+  conversation_id: string;
+  seq: number;
   plan: TaskPlan;
 }
 
 export interface AiRoundsExhaustedPayload {
   session_id: number;
+  conversation_id: string;
+  seq: number;
   /** 本批已完成的模型往返轮次 */
   rounds_done: number;
   /** 每次「继续」追加的轮次数 */
@@ -506,27 +527,45 @@ export interface AiRoundsExhaustedPayload {
 
 export interface AiRoundsResolvedPayload {
   session_id: number;
+  conversation_id: string;
+  seq: number;
   continued: boolean;
   /** 是否因等待超时而自动停止 */
   timed_out: boolean;
 }
 
 export const onAiStream = (
-  cb: (sessionId: number, delta: string) => void,
+  cb: (
+    sessionId: number,
+    conversationId: string,
+    delta: string,
+    seq: number,
+  ) => void,
 ) =>
   listen<AiStreamPayload>('ai:stream', (event) =>
-    cb(event.payload.session_id, event.payload.delta),
+    cb(
+      event.payload.session_id,
+      event.payload.conversation_id,
+      event.payload.delta,
+      event.payload.seq,
+    ),
   );
 
 export const onAiTool = (cb: (payload: AiToolPayload) => void) =>
   listen<AiToolPayload>('ai:tool', (event) => cb(event.payload));
 
-export const onAiDone = (cb: (sessionId: number) => void) =>
-  listen<AiDonePayload>('ai:done', (event) => cb(event.payload.session_id));
+export const onAiDone = (
+  cb: (sessionId: number, conversationId: string) => void,
+) =>
+  listen<AiDonePayload>('ai:done', (event) =>
+    cb(event.payload.session_id, event.payload.conversation_id),
+  );
 
-export const onAiError = (cb: (sessionId: number, message: string) => void) =>
+export const onAiError = (
+  cb: (sessionId: number, conversationId: string, message: string) => void,
+) =>
   listen<AiErrorPayload>('ai:error', (event) =>
-    cb(event.payload.session_id, event.payload.message),
+    cb(event.payload.session_id, event.payload.conversation_id, event.payload.message),
   );
 
 export const onAiPlan = (cb: (payload: AiPlanPayload) => void) =>
